@@ -4,26 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-SUPPORTED_EXTENSIONS = {
-    ".pdf",
-    ".docx",
-    ".xlsx",
-    ".pptx",
-    ".txt",
-    ".md",
-    ".csv",
-    ".html",
-    ".htm",
-    ".png",
-    ".jpg",
-    ".jpeg",
-    ".json",
-    ".xml",
-    ".yaml",
-    ".yml",
-    ".tiff",
-    ".webp",
-}
+from app.files import SUPPORTED_EXTENSIONS
 
 
 @dataclass(frozen=True)

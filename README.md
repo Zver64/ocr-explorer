@@ -109,7 +109,7 @@ Implemented skeleton includes:
 - incremental file scanner using content hashes;
 - deleted-file cleanup across Postgres chunks, Meilisearch, and Qdrant during the next indexing run;
 - lightweight text extraction for TXT/MD/CSV/HTML/JSON/XML/YAML;
-- Docling parser adapter for PDF/DOCX/XLSX/PPTX/images when Docling is installed;
+- Docling parser adapter for PDF, Word, Excel, PowerPoint, OpenDocument, RTF, and images when Docling is installed;
 - chunking, Meilisearch indexing, Qdrant vector upsert;
 - OpenAI-compatible embedding client;
 - OpenAPI tool endpoint for external OpenWebUI integration;

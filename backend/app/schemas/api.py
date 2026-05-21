@@ -3,6 +3,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.files import SUPPORTED_EXTENSIONS
+
+SUPPORTED_FILE_TYPES = ", ".join(sorted(extension.lstrip(".") for extension in SUPPORTED_EXTENSIONS))
 
 class AppSettings(BaseModel):
     knowledge_base_path: str
@@ -57,7 +60,7 @@ class FileSummary(BaseModel):
 class KnowledgeFileListRequest(BaseModel):
     file_type: str | None = Field(
         default=None,
-        description="Optional file extension filter, for example pdf, docx, xlsx, md, txt, png, or jpg.",
+        description=f"Optional file extension filter. Supported values include: {SUPPORTED_FILE_TYPES}.",
     )
     limit: int = Field(default=50, ge=1, le=200)
 
@@ -74,7 +77,7 @@ class KnowledgeSearchRequest(BaseModel):
     limit: int = Field(default=8, ge=1, le=20)
     file_type: str | None = Field(
         default=None,
-        description="Optional file extension filter, for example pdf, docx, xlsx, md, txt, png, or jpg.",
+        description=f"Optional file extension filter. Supported values include: {SUPPORTED_FILE_TYPES}.",
     )
 
 
