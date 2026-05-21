@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import AliasChoices
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -23,13 +24,17 @@ class Settings(BaseSettings):
     qdrant_host: str = "http://qdrant:6333"
     qdrant_collection: str = "knowledge_chunks"
 
-    llm_base_url: str = "http://host.docker.internal:1234/v1"
-    llm_model: str = ""
+    embedding_base_url: str = Field(
+        default="http://host.docker.internal:1234/v1",
+        validation_alias=AliasChoices("EMBEDDING_BASE_URL", "LLM_BASE_URL"),
+    )
     embedding_model: str = ""
 
     chunk_size: int = 1000
     chunk_overlap: int = 150
     ocr_backend: str = "docling"
+
+    tool_base_path: str = "/tools"
 
     cors_origins: list[str] = Field(
         default_factory=lambda: [
@@ -37,6 +42,10 @@ class Settings(BaseSettings):
             "http://127.0.0.1:3000",
             "http://localhost:3001",
             "http://127.0.0.1:3001",
+            "http://localhost:3002",
+            "http://127.0.0.1:3002",
+            "http://localhost:8080",
+            "http://127.0.0.1:8080",
         ]
     )
 

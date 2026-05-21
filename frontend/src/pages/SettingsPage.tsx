@@ -5,12 +5,10 @@ import { api, type AppSettings, type ProviderModel } from "../api/client";
 
 const emptySettings: AppSettings = {
   knowledge_base_path: "",
-  llm_base_url: "",
-  llm_model: "",
+  embedding_base_url: "",
   embedding_model: "",
   chunk_size: 1000,
   chunk_overlap: 150,
-  ocr_backend: "docling",
 };
 
 export default function SettingsPage() {
@@ -21,15 +19,12 @@ export default function SettingsPage() {
   const [statusType, setStatusType] = useState<"info" | "error">("info");
   const [pendingAction, setPendingAction] = useState<"models" | "save" | "check" | null>(null);
   const embeddingModels = models.filter((model) => isEmbeddingModel(model));
-  const llmModelValue = models.some((model) => model.id === settings.llm_model) ? settings.llm_model : "";
   const embeddingModelValue = embeddingModels.some((model) => model.id === settings.embedding_model)
     ? settings.embedding_model
     : "";
   const effectiveSettings: AppSettings = {
     ...settings,
-    llm_model: llmModelValue,
     embedding_model: embeddingModelValue,
-    ocr_backend: "docling",
   };
   const isDirty = savedSettings ? JSON.stringify(effectiveSettings) !== JSON.stringify(savedSettings) : false;
   const isBusy = pendingAction !== null;
@@ -40,7 +35,7 @@ export default function SettingsPage() {
       .then((nextSettings) => {
         setSettings(nextSettings);
         setSavedSettings(nextSettings);
-        void loadModels(nextSettings.llm_base_url);
+        void loadModels(nextSettings.embedding_base_url);
       })
       .catch((error) => {
         setStatus(error.message);
@@ -52,7 +47,7 @@ export default function SettingsPage() {
     setSettings((current) => ({ ...current, [key]: value }));
   };
 
-  const loadModels = async (baseUrl = settings.llm_base_url) => {
+  const loadModels = async (baseUrl = settings.embedding_base_url) => {
     setPendingAction("models");
     setStatus("Loading models from provider...");
     setStatusType("info");
@@ -60,11 +55,9 @@ export default function SettingsPage() {
       const response = await api.models(baseUrl);
       setModels(response.models);
       setSettings((current) => {
-        const providerModelIds = new Set(response.models.map((model) => model.id));
         const embeddingModelIds = new Set(response.models.filter((model) => isEmbeddingModel(model)).map((model) => model.id));
         return {
           ...current,
-          llm_model: providerModelIds.has(current.llm_model) ? current.llm_model : "",
           embedding_model: embeddingModelIds.has(current.embedding_model) ? current.embedding_model : "",
         };
       });
@@ -72,7 +65,7 @@ export default function SettingsPage() {
       setStatusType("info");
     } catch (error) {
       setModels([]);
-      setSettings((current) => ({ ...current, llm_model: "", embedding_model: "" }));
+      setSettings((current) => ({ ...current, embedding_model: "" }));
       setStatus(error instanceof Error ? error.message : "Failed to load models");
       setStatusType("error");
     } finally {
@@ -100,14 +93,14 @@ export default function SettingsPage() {
 
   const check = async () => {
     setPendingAction("check");
-    setStatus("Checking LLM endpoint...");
+    setStatus("Checking embedding endpoint...");
     setStatusType("info");
     try {
-      await api.checkLlm();
-      setStatus("LLM endpoint is reachable.");
+      await api.checkEmbeddings();
+      setStatus("Embedding endpoint is reachable.");
       setStatusType("info");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "LLM check failed");
+      setStatus(error instanceof Error ? error.message : "Embedding endpoint check failed");
       setStatusType("error");
     } finally {
       setPendingAction(null);
@@ -121,25 +114,14 @@ export default function SettingsPage() {
       </header>
       <div className="form-grid">
         <label>
-          LLM base URL
+          Embedding API base URL
           <div className="inline-control">
-            <input value={settings.llm_base_url} onChange={(event) => update("llm_base_url", event.target.value)} />
+            <input value={settings.embedding_base_url} onChange={(event) => update("embedding_base_url", event.target.value)} />
             <button onClick={() => void loadModels()} disabled={isBusy} type="button">
               {pendingAction === "models" ? <Loader2 className="spin-icon" size={16} /> : <RefreshCw size={16} />}
               {pendingAction === "models" ? "Loading models..." : "Models"}
             </button>
           </div>
-        </label>
-        <label>
-          LLM model
-          <select value={llmModelValue} onChange={(event) => update("llm_model", event.target.value)} disabled={models.length === 0}>
-            <option value="">Not selected</option>
-            {models.map((model) => (
-              <option key={model.id} value={model.id}>
-                {model.id}
-              </option>
-            ))}
-          </select>
         </label>
         <label>
           Embedding model
@@ -172,7 +154,7 @@ export default function SettingsPage() {
         </button>
         <button onClick={check} disabled={isBusy} type="button">
           {pendingAction === "check" ? <Loader2 className="spin-icon" size={16} /> : <PlugZap size={16} />}
-          {pendingAction === "check" ? "Checking..." : "Check LLM"}
+          {pendingAction === "check" ? "Checking..." : "Check embeddings"}
         </button>
       </div>
       {status ? <p className={statusType === "error" ? "notice error" : "notice"}>{status}</p> : null}

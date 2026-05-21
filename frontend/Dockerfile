@@ -4,8 +4,6 @@ COPY package.json ./
 RUN npm install
 
 FROM deps AS build
-ARG VITE_OPEN_WEBUI_PORT=3002
-ENV VITE_OPEN_WEBUI_PORT=${VITE_OPEN_WEBUI_PORT}
 COPY index.html tsconfig.json vite.config.ts ./
 COPY src ./src
 RUN npm run build

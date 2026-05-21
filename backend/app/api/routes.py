@@ -2,7 +2,7 @@ from pathlib import Path
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -10,20 +10,24 @@ from app.config import settings
 from app.db.models import FileChunk, FileRecord
 from app.db.session import SessionLocal, get_db
 from app.indexing.indexer import indexer
-from app.rag.llm import LocalLLMClient
-from app.rag.retrieval import hybrid_retrieve
 from app.schemas.api import (
     AppSettings,
-    ChatRequest,
-    ChatResponse,
     IndexStatus,
-    LLMModel,
-    LLMModelsResponse,
+    KnowledgeFileListRequest,
+    KnowledgeFileListResponse,
+    KnowledgeSearchRequest,
+    KnowledgeSearchResponse,
+    ProviderModel,
+    ProviderModelsResponse,
     SearchResult,
 )
+from app.search.files import list_indexed_files
+from app.search.hybrid import hybrid_search
 from app.search.meili import MeiliSearchService
 from app.search.qdrant_store import QdrantStore
 from app.settings_store import load_runtime_settings, save_runtime_settings, to_api_settings
+from app.tools import TOOL_BASE_PATH, TOOL_DEFINITIONS
+from app.tools.contract import build_tool_openapi, build_tool_server_info
 
 router = APIRouter()
 
@@ -61,25 +65,25 @@ def update_settings(payload: AppSettings, db: Session = Depends(get_db)) -> AppS
     return to_api_settings(runtime)
 
 
-@router.post("/settings/check-llm")
-async def check_llm(db: Session = Depends(get_db)) -> dict:
+@router.post("/settings/check-embeddings")
+async def check_embeddings(db: Session = Depends(get_db)) -> dict:
     runtime = load_runtime_settings(db)
     try:
         async with httpx.AsyncClient(timeout=10) as client:
-            response = await client.get(f"{runtime.llm_base_url.rstrip('/')}/models")
+            response = await client.get(f"{runtime.embedding_base_url.rstrip('/')}/models")
             response.raise_for_status()
         return {"status": "ok"}
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"LLM endpoint unavailable: {exc}") from exc
+        raise HTTPException(status_code=503, detail=f"Embedding endpoint unavailable: {exc}") from exc
 
 
-@router.get("/llm/models", response_model=LLMModelsResponse)
-async def llm_models(
+@router.get("/embedding/models", response_model=ProviderModelsResponse)
+async def embedding_models(
     base_url: str | None = None,
     db: Session = Depends(get_db),
-) -> LLMModelsResponse:
+) -> ProviderModelsResponse:
     runtime = load_runtime_settings(db)
-    url = (base_url or runtime.llm_base_url).rstrip("/")
+    url = (base_url or runtime.embedding_base_url).rstrip("/")
     try:
         async with httpx.AsyncClient(timeout=15) as client:
             response = await client.get(f"{url}/models")
@@ -89,11 +93,11 @@ async def llm_models(
         raise HTTPException(status_code=503, detail=f"Cannot load models from provider: {exc}") from exc
 
     models = [
-        LLMModel(id=item.get("id", ""), owned_by=item.get("owned_by"))
+        ProviderModel(id=item.get("id", ""), owned_by=item.get("owned_by"))
         for item in payload.get("data", [])
         if item.get("id")
     ]
-    return LLMModelsResponse(models=models)
+    return ProviderModelsResponse(models=models)
 
 
 @router.post("/index/start")
@@ -159,6 +163,7 @@ def search(
     type: str | None = None,
     folder: str | None = None,
     limit: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
 ) -> list[SearchResult]:
     filters: dict = {}
     if type:
@@ -166,13 +171,28 @@ def search(
     if folder:
         filters["folder"] = folder
     hits = MeiliSearchService().search(q, limit=limit, filters=filters)
+    file_ids = [UUID(hit["file_id"]) for hit in hits if hit.get("file_id")]
+    active_file_ids = set()
+    if file_ids:
+        active_file_ids = set(
+            db.scalars(
+                select(FileRecord.id).where(
+                    FileRecord.id.in_(file_ids),
+                    FileRecord.status == "indexed",
+                    FileRecord.deleted_at.is_(None),
+                )
+            ).all()
+        )
     results = []
     for hit in hits:
+        file_id = UUID(hit["file_id"])
+        if file_id not in active_file_ids:
+            continue
         if folder and folder not in hit.get("path", ""):
             continue
         results.append(
             SearchResult(
-                file_id=UUID(hit["file_id"]),
+                file_id=file_id,
                 chunk_id=UUID(hit["id"]),
                 file_name=hit["file_name"],
                 path=hit["path"],
@@ -186,27 +206,44 @@ def search(
     return results
 
 
-@router.post("/chat", response_model=ChatResponse)
-async def chat(payload: ChatRequest, db: Session = Depends(get_db)) -> ChatResponse:
-    runtime_settings = load_runtime_settings(db)
-    if not runtime_settings.llm_model:
-        raise HTTPException(status_code=400, detail="Select an LLM model before using chat.")
+@router.post(f"{TOOL_BASE_PATH}/search", response_model=KnowledgeSearchResponse)
+async def tool_search(
+    payload: KnowledgeSearchRequest,
+    db: Session = Depends(get_db),
+) -> KnowledgeSearchResponse:
+    filters = {"file_type": payload.file_type} if payload.file_type else {}
     try:
-        sources = await hybrid_retrieve(db, payload.message, payload.filters, payload.top_k)
+        results = await hybrid_search(db, payload.query, filters, payload.limit)
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=503, detail=f"Embedding endpoint unavailable: {exc}") from exc
-    if not sources:
-        return ChatResponse(answer="В базе знаний не найдено релевантных фрагментов.", sources=[])
-    contexts = [
-        f"[{index + 1}] {source.path}"
-        f"{f' page {source.page}' if source.page else ''}\n{source.chunk}"
-        for index, source in enumerate(sources)
-    ]
-    try:
-        answer = await LocalLLMClient(runtime_settings).chat(payload.message, contexts)
-    except httpx.HTTPError as exc:
-        raise HTTPException(status_code=503, detail=f"LLM endpoint unavailable: {exc}") from exc
-    return ChatResponse(answer=answer, sources=sources)
+    return KnowledgeSearchResponse(results=results)
+
+
+@router.post(f"{TOOL_BASE_PATH}/files", response_model=KnowledgeFileListResponse)
+def tool_files(payload: KnowledgeFileListRequest, db: Session = Depends(get_db)) -> KnowledgeFileListResponse:
+    files = list_indexed_files(db, payload.file_type, payload.limit)
+    return KnowledgeFileListResponse(files=files)
+
+
+@router.get(TOOL_BASE_PATH)
+def tool_server_root() -> dict:
+    return build_tool_server_info(TOOL_BASE_PATH, TOOL_DEFINITIONS)
+
+
+@router.get(f"{TOOL_BASE_PATH}/openapi.json", include_in_schema=False)
+def tool_openapi(request: Request) -> dict:
+    base_url = str(request.base_url).rstrip("/")
+    return build_tool_openapi(
+        base_url,
+        TOOL_BASE_PATH,
+        TOOL_DEFINITIONS,
+        [
+            KnowledgeFileListRequest,
+            KnowledgeFileListResponse,
+            KnowledgeSearchRequest,
+            KnowledgeSearchResponse,
+        ],
+    )
 
 
 @router.get("/files/{file_id}")

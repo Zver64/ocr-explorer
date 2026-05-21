@@ -16,11 +16,14 @@ class MeiliSearchService:
 
     def ensure_index(self) -> None:
         try:
-            self.client.create_index(INDEX_NAME, {"primaryKey": "id"})
+            task = self.client.create_index(INDEX_NAME, {"primaryKey": "id"})
+            self.client.wait_for_task(task.task_uid)
         except MeilisearchApiError:
             pass
-        self.index.update_filterable_attributes(["extension", "path", "file_id"])
-        self.index.update_searchable_attributes(["file_name", "path", "text", "section"])
+        filterable_task = self.index.update_filterable_attributes(["extension", "path", "file_id"])
+        searchable_task = self.index.update_searchable_attributes(["file_name", "path", "text", "section"])
+        self.client.wait_for_task(filterable_task.task_uid)
+        self.client.wait_for_task(searchable_task.task_uid)
 
     def upsert_chunks(self, file: FileRecord, chunks: list[FileChunk]) -> None:
         docs = [
@@ -42,13 +45,12 @@ class MeiliSearchService:
             for chunk in chunks
         ]
         if docs:
-            self.index.add_documents(docs)
+            task = self.index.add_documents(docs)
+            self.client.wait_for_task(task.task_uid)
 
     def delete_file(self, file_id: UUID) -> None:
-        hits = self.index.search("", {"filter": f'file_id = "{file_id}"'})["hits"]
-        document_ids = [hit["id"] for hit in hits]
-        if document_ids:
-            self.index.delete_documents(document_ids)
+        task = self.index.delete_documents(filter=f'file_id = "{file_id}"')
+        self.client.wait_for_task(task.task_uid)
 
     def search(self, query: str, limit: int = 20, filters: dict | None = None) -> list[dict]:
         filter_parts = []

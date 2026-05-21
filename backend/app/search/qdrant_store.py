@@ -13,13 +13,16 @@ class QdrantStore:
         self.collection = settings.qdrant_collection
 
     def ensure_collection(self, vector_size: int) -> None:
-        collections = self.client.get_collections().collections
-        if any(collection.name == self.collection for collection in collections):
+        if self.collection_exists():
             return
         self.client.create_collection(
             collection_name=self.collection,
             vectors_config=models.VectorParams(size=vector_size, distance=models.Distance.COSINE),
         )
+
+    def collection_exists(self) -> bool:
+        collections = self.client.get_collections().collections
+        return any(collection.name == self.collection for collection in collections)
 
     def upsert_chunks(
         self, file: FileRecord, chunks: list[FileChunk], vectors: list[list[float]]
@@ -48,6 +51,8 @@ class QdrantStore:
         self.client.upsert(collection_name=self.collection, points=points)
 
     def delete_file(self, file_id: UUID) -> None:
+        if not self.collection_exists():
+            return
         self.client.delete(
             collection_name=self.collection,
             points_selector=models.FilterSelector(
@@ -59,6 +64,7 @@ class QdrantStore:
                     ]
                 )
             ),
+            wait=True,
         )
 
     def search(self, vector: list[float], limit: int = 10, filters: dict | None = None) -> list[dict]:
@@ -79,4 +85,4 @@ class QdrantStore:
             limit=limit,
             with_payload=True,
         )
-        return [{"score": hit.score, **(hit.payload or {})} for hit in hits]
+        return [{"id": str(hit.id), "score": hit.score, **(hit.payload or {})} for hit in hits]

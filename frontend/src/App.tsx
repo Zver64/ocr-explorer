@@ -1,4 +1,4 @@
-import { Database, MessageSquare, Search, Settings, Activity } from "lucide-react";
+import { Database, Search, Settings, Activity } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -7,30 +7,20 @@ import SettingsPage from "./pages/SettingsPage";
 import StatusPage from "./pages/StatusPage";
 
 type Page = "settings" | "search" | "status";
-type NavItem =
-  | { id: Page; label: string; icon: LucideIcon; kind: "page" }
-  | { id: "open-webui"; label: string; icon: LucideIcon; kind: "external" };
+type NavItem = { id: Page; label: string; icon: LucideIcon };
 
 const mainNavItems: NavItem[] = [
-  { id: "search", label: "Поиск", icon: Search, kind: "page" },
-  { id: "open-webui", label: "Чат", icon: MessageSquare, kind: "external" },
-  { id: "status", label: "Индексация", icon: Activity, kind: "page" },
+  { id: "search", label: "Поиск", icon: Search },
+  { id: "status", label: "Индексация", icon: Activity },
 ];
 
-const settingsNavItem: NavItem = { id: "settings", label: "Settings", icon: Settings, kind: "page" };
+const settingsNavItem: NavItem = { id: "settings", label: "Settings", icon: Settings };
 const pages = [...mainNavItems, settingsNavItem];
-const pageIds = new Set<Page>(
-  pages.filter((item): item is Extract<NavItem, { kind: "page" }> => item.kind === "page").map((item) => item.id),
-);
+const pageIds = new Set<Page>(pages.map((item) => item.id));
 
 function pageFromHash(): Page {
   const value = window.location.hash.replace("#", "");
   return pageIds.has(value as Page) ? (value as Page) : "search";
-}
-
-function openWebUiUrl(): string {
-  const port = import.meta.env.VITE_OPEN_WEBUI_PORT ?? "3002";
-  return `${window.location.protocol}//${window.location.hostname}:${port}`;
 }
 
 export default function App() {
@@ -57,11 +47,11 @@ export default function App() {
         </div>
         <nav className="nav-list" aria-label="Основная навигация">
           {mainNavItems.map((item) => (
-            <NavButton key={item.id} item={item} currentPage={page} onNavigate={navigate} openWebUiUrl={openWebUiUrl()} />
+            <NavButton key={item.id} item={item} currentPage={page} onNavigate={navigate} />
           ))}
         </nav>
         <nav className="nav-list nav-list-bottom" aria-label="Настройки">
-          <NavButton item={settingsNavItem} currentPage={page} onNavigate={navigate} openWebUiUrl={openWebUiUrl()} />
+          <NavButton item={settingsNavItem} currentPage={page} onNavigate={navigate} />
         </nav>
       </aside>
       <main className="content">
@@ -75,30 +65,12 @@ function NavButton({
   item,
   currentPage,
   onNavigate,
-  openWebUiUrl,
 }: {
   item: NavItem;
   currentPage: Page;
   onNavigate: (page: Page) => void;
-  openWebUiUrl: string;
 }) {
   const Icon = item.icon;
-
-  if (item.kind === "external") {
-    return (
-      <a
-        aria-label={item.label}
-        className="nav-item"
-        href={openWebUiUrl}
-        rel="noreferrer"
-        target="_blank"
-        title={item.label}
-      >
-        <Icon size={18} />
-        <span>{item.label}</span>
-      </a>
-    );
-  }
 
   return (
     <button

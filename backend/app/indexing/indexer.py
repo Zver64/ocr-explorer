@@ -14,7 +14,7 @@ from app.db.session import SessionLocal, reset_engine_after_fork
 from app.indexing.chunking import chunk_text
 from app.indexing.file_scanner import ScannedFile, scan_files
 from app.parsers.dispatcher import parse_document
-from app.rag.llm import LocalLLMClient
+from app.rag.embeddings import LocalEmbeddingClient
 from app.search.meili import MeiliSearchService
 from app.search.qdrant_store import QdrantStore
 from app.settings_store import RuntimeSettings, load_runtime_settings
@@ -93,11 +93,12 @@ class Indexer:
         try:
             meili = MeiliSearchService()
             meili.ensure_index()
+            qdrant = QdrantStore()
             runtime_settings = load_runtime_settings(db)
             files = scan_files(root)
             self._update_job(db, job_id, total_files=len(files))
             seen_paths = {str(item.path) for item in files}
-            self._mark_deleted(db, seen_paths)
+            self._mark_deleted(db, meili, qdrant, job_id, seen_paths)
 
             for scanned in files:
                 if self._stop.is_set():
@@ -111,7 +112,7 @@ class Indexer:
                     return
                 self._update_job(db, job_id, current_file=str(scanned.path))
                 try:
-                    self._process_file(db, meili, scanned, runtime_settings)
+                    self._process_file(db, meili, qdrant, scanned, runtime_settings)
                     self._increment_job(db, job_id, processed=1)
                 except Exception as exc:
                     self._record_failure(db, scanned, str(exc))
@@ -153,6 +154,7 @@ class Indexer:
         self,
         db: Session,
         meili: MeiliSearchService,
+        qdrant: QdrantStore,
         scanned: ScannedFile,
         runtime_settings: RuntimeSettings,
     ) -> None:
@@ -175,12 +177,15 @@ class Indexer:
         db.refresh(file_record)
 
         if existing:
-            db.query(FileChunk).filter(FileChunk.file_id == file_record.id).delete()
             try:
-                meili.delete_file(file_record.id)
-                QdrantStore().delete_file(file_record.id)
-            except Exception:
-                pass
+                self._clear_file_indexes(db, meili, qdrant, file_record.id)
+            except Exception as exc:
+                db.rollback()
+                message = f"Failed to clear previous index entries: {exc}"
+                file_record.status = "failed"
+                file_record.error_message = message[:4000]
+                db.commit()
+                raise RuntimeError(message) from exc
             db.commit()
 
         parsed = parse_document(scanned.path)
@@ -206,7 +211,7 @@ class Indexer:
 
         meili.upsert_chunks(file_record, chunks)
         try:
-            self._upsert_vectors(file_record, chunks, runtime_settings)
+            self._upsert_vectors(qdrant, file_record, chunks, runtime_settings)
         except Exception as exc:
             message = f"Vector indexing failed; keyword index is available: {exc}"[:4000]
             file_record.status = "failed"
@@ -216,6 +221,7 @@ class Indexer:
 
     def _upsert_vectors(
         self,
+        qdrant: QdrantStore,
         file_record: FileRecord,
         chunks: list[FileChunk],
         runtime_settings: RuntimeSettings,
@@ -223,8 +229,8 @@ class Indexer:
         if not chunks:
             return
         texts = [chunk.text for chunk in chunks]
-        vectors = asyncio.run(LocalLLMClient(runtime_settings).embed(texts))
-        QdrantStore().upsert_chunks(file_record, chunks, vectors)
+        vectors = asyncio.run(LocalEmbeddingClient(runtime_settings).embed(texts))
+        qdrant.upsert_chunks(file_record, chunks, vectors)
 
     def _record_failure(self, db: Session, scanned: ScannedFile, message: str) -> None:
         file_record = db.scalar(select(FileRecord).where(FileRecord.path == str(scanned.path)))
@@ -241,13 +247,51 @@ class Indexer:
         db.add(file_record)
         db.commit()
 
-    def _mark_deleted(self, db: Session, seen_paths: set[str]) -> None:
+    def _mark_deleted(
+        self,
+        db: Session,
+        meili: MeiliSearchService,
+        qdrant: QdrantStore,
+        job_id: UUID,
+        seen_paths: set[str],
+    ) -> None:
         records = db.scalars(select(FileRecord).where(FileRecord.deleted_at.is_(None))).all()
         for record in records:
             if record.path not in seen_paths:
-                record.status = "deleted"
-                record.deleted_at = datetime.now(timezone.utc)
-        db.commit()
+                record_id = record.id
+                path = record.path
+                try:
+                    self._clear_file_indexes(db, meili, qdrant, record_id)
+                    record.status = "deleted"
+                    record.deleted_at = datetime.now(timezone.utc)
+                    record.error_message = None
+                    db.commit()
+                except Exception as exc:
+                    db.rollback()
+                    failed_record = db.get(FileRecord, record_id)
+                    if failed_record:
+                        failed_record.status = "failed"
+                        failed_record.error_message = (
+                            f"Deleted file cleanup failed for {path}: {exc}"
+                        )[:4000]
+                        db.commit()
+                    self._increment_job(db, job_id, failed=1)
+                    self._update_job(
+                        db,
+                        job_id,
+                        error_message="Some deleted files could not be removed from indexes. Check failed files.",
+                    )
+
+    def _clear_file_indexes(
+        self,
+        db: Session,
+        meili: MeiliSearchService,
+        qdrant: QdrantStore,
+        file_id: UUID,
+    ) -> None:
+        db.query(FileChunk).filter(FileChunk.file_id == file_id).delete(synchronize_session=False)
+        meili.delete_file(file_id)
+        qdrant.delete_file(file_id)
 
     def _update_job(self, db: Session, job_id: UUID, **values: object) -> None:
         job = db.get(IndexingJob, job_id)

@@ -1,6 +1,6 @@
 # Local Knowledge Assistant
 
-Локальный AI-помощник для индексации пользовательской базы знаний и RAG-чата без SaaS API.
+Локальный индексатор и поисковый API для пользовательской базы знаний без SaaS API.
 
 ## Stack
 
@@ -10,22 +10,22 @@
 - Keyword search: Meilisearch
 - Vector search: Qdrant
 - Parsing/OCR: Docling adapter first, lightweight parsers for simple text files
-- LLM/embeddings: OpenAI-compatible local endpoint, for example Ollama or LM Studio
+- Embeddings: OpenAI-compatible local endpoint, for example Ollama or LM Studio
 
 ## Quick start
 
 ```bash
 cp .env.example .env
-# edit KNOWLEDGE_BASE_PATH, FRONTEND_PORT, and local LLM settings
+# edit KNOWLEDGE_BASE_PATH, FRONTEND_PORT, and embedding settings
 docker compose up -d
 ```
 
 Open:
 
 - UI: `http://localhost:${FRONTEND_PORT}` (currently `http://localhost:3001` in local `.env`)
-- Chat UI: `http://localhost:${OPEN_WEBUI_PORT}` (Open WebUI, currently `http://localhost:3002`)
-- Pipelines API: `http://localhost:${PIPELINES_PORT}` (currently `http://localhost:9099`)
 - Backend health: http://localhost:8000/health
+- Tool server: http://localhost:8000/tools
+- Tool spec: http://localhost:8000/tools/openapi.json
 
 The knowledge base path is configured only in `.env` / Docker Compose:
 
@@ -35,32 +35,32 @@ KNOWLEDGE_BASE_PATH=/absolute/path/to/your/knowledge
 
 The backend mounts that host directory read-only at `/data/knowledge` inside the container. The UI does not choose or display the host folder path.
 
-## Chat via Open WebUI Pipelines
+## External OpenWebUI Integration
 
-The React app does not implement its own chat surface. The `Chat` navigation item opens Open WebUI.
+This app does not ship or manage OpenWebUI. It only indexes the local knowledge base and exposes search APIs.
 
-Open WebUI is connected to the local `pipelines` service. The pipeline file is:
-
-```txt
-pipelines/knowledge_assistant_pipeline.py
-```
-
-That pipeline sends user messages to the FastAPI backend `/chat` endpoint, so documents still flow through the local indexing/RAG stack:
+Install and run OpenWebUI separately if you want a chat UI. Then connect this app as an OpenAPI Tool Server:
 
 ```txt
-Open WebUI -> Pipelines -> FastAPI /chat -> hybrid retrieval -> local LLM endpoint
+http://localhost:8000/tools
 ```
 
-Open WebUI should not be used for document ingestion in this project. Indexing remains owned by the FastAPI backend with Docling/OCR, Postgres, Meilisearch, and Qdrant.
+In OpenWebUI: Settings -> Tools -> add the URL above. If OpenWebUI itself runs in Docker as a global tool server, use a host-reachable URL instead, for example `http://host.docker.internal:8000/tools` or the LAN IP of this machine.
 
-Open WebUI is configured in `docker-compose.yml`, not manually through the Open WebUI settings UI. Persistent UI config is disabled with `ENABLE_PERSISTENT_CONFIG=false` so Compose remains the source of truth.
+For best behavior, use a model with tool/function calling and enable Native function calling in Chat Controls when your model supports it.
 
-The Open WebUI interface is intentionally reduced for this app:
+The tool base path is configured once through `TOOL_BASE_PATH` and defaults to `/tools`. The HTTP routes, tool discovery response, and generated OpenAPI tool schema all use that same value.
 
-- only the `Knowledge RAG` pipeline model is pinned/default;
-- default locale is set to Russian with `DEFAULT_LOCALE=ru-RU`;
-- the built-in evaluation arena is disabled with `ENABLE_EVALUATION_ARENA_MODELS=false`;
-- document upload, web upload, web search, image generation, code interpreter, notes, folders, channels, calendar, automations, voice input/output, calls, ratings, sharing, export, model params, and multi-model chat are disabled.
+The exposed tool endpoint is:
+
+```txt
+POST /tools/files
+POST /tools/search
+```
+
+OpenWebUI remains responsible for the chat model and tool-calling behavior. The model should call `list_local_knowledge_files` when the user asks for file lists, such as PDF documents. It should call `search_local_knowledge_base` whenever it needs information inside local documents. Search performs hybrid retrieval over filenames, paths, extracted text, OCR text, and vectors, then returns matching fragments with sources.
+
+This is intentionally different from the removed Pipelines integration: the AI model can now decide which search queries to run, call the search tool multiple times with names/dates/entities, and then answer from the returned fragments.
 
 ## Docker commands
 
@@ -104,13 +104,15 @@ docker compose logs -f
 
 Implemented skeleton includes:
 
-- health/settings/index/search/chat/files API routes;
+- health/settings/index/search/files API routes;
 - Postgres schema bootstrap with SQLAlchemy;
 - incremental file scanner using content hashes;
+- deleted-file cleanup across Postgres chunks, Meilisearch, and Qdrant during the next indexing run;
 - lightweight text extraction for TXT/MD/CSV/HTML/JSON/XML/YAML;
 - Docling parser adapter for PDF/DOCX/XLSX/PPTX/images when Docling is installed;
 - chunking, Meilisearch indexing, Qdrant vector upsert;
-- OpenAI-compatible embedding and chat clients;
-- React UI for settings, indexing status, search, and chat.
+- OpenAI-compatible embedding client;
+- OpenAPI tool endpoint for external OpenWebUI integration;
+- React UI for settings, indexing status, and search.
 
 Heavy document parsing, OCR quality, reranking, and previews are intentionally adapter-based so the underlying open-source components can be swapped without changing API contracts.

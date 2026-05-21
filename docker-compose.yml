@@ -13,12 +13,12 @@ services:
       MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-local_dev_key}
       QDRANT_HOST: http://qdrant:6333
       QDRANT_COLLECTION: ${QDRANT_COLLECTION:-knowledge_chunks}
-      LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:1234/v1}
-      LLM_MODEL: ${LLM_MODEL:-}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-http://host.docker.internal:1234/v1}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
       CHUNK_SIZE: ${CHUNK_SIZE:-1000}
       CHUNK_OVERLAP: ${CHUNK_OVERLAP:-150}
       OCR_BACKEND: ${OCR_BACKEND:-docling}
+      TOOL_BASE_PATH: ${TOOL_BASE_PATH:-/tools}
     ports:
       - "${APP_PORT:-8000}:8000"
     extra_hosts:
@@ -37,80 +37,8 @@ services:
   frontend:
     build:
       context: ./frontend
-      args:
-        VITE_OPEN_WEBUI_PORT: ${OPEN_WEBUI_PORT:-3002}
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
-    depends_on:
-      - backend
-      - open-webui
-    restart: unless-stopped
-
-  open-webui:
-    image: ghcr.io/open-webui/open-webui:main
-    environment:
-      WEBUI_AUTH: ${OPEN_WEBUI_AUTH:-false}
-      WEBUI_NAME: Чат базы знаний
-      OFFLINE_MODE: true
-      ENABLE_PERSISTENT_CONFIG: false
-      DEFAULT_LOCALE: ru-RU
-      ENABLE_OLLAMA_API: false
-      ENABLE_OPENAI_API: true
-      ENABLE_EVALUATION_ARENA_MODELS: false
-      DEFAULT_MODELS: knowledge_assistant_pipeline
-      DEFAULT_PINNED_MODELS: knowledge_assistant_pipeline
-      DEFAULT_PROMPT_SUGGESTIONS: '[{"title":["Спросить базу знаний","ответ со ссылками на источники"],"content":"Что в проиндексированной базе знаний сказано про ..."}]'
-      ENABLE_COMMUNITY_SHARING: false
-      ENABLE_MESSAGE_RATING: false
-      ENABLE_NOTES: false
-      ENABLE_FOLDERS: false
-      ENABLE_CHANNELS: false
-      ENABLE_CALENDAR: false
-      ENABLE_AUTOMATIONS: false
-      USER_PERMISSIONS_CHAT_CONTROLS: false
-      USER_PERMISSIONS_CHAT_VALVES: false
-      USER_PERMISSIONS_CHAT_SYSTEM_PROMPT: false
-      USER_PERMISSIONS_CHAT_PARAMS: false
-      USER_PERMISSIONS_CHAT_FILE_UPLOAD: false
-      USER_PERMISSIONS_CHAT_WEB_UPLOAD: false
-      USER_PERMISSIONS_CHAT_SHARE: false
-      USER_PERMISSIONS_CHAT_EXPORT: false
-      USER_PERMISSIONS_CHAT_STT: false
-      USER_PERMISSIONS_CHAT_TTS: false
-      USER_PERMISSIONS_CHAT_CALL: false
-      USER_PERMISSIONS_CHAT_MULTIPLE_MODELS: false
-      USER_PERMISSIONS_CHAT_TEMPORARY: false
-      USER_PERMISSIONS_FEATURES_WEB_SEARCH: false
-      USER_PERMISSIONS_FEATURES_IMAGE_GENERATION: false
-      USER_PERMISSIONS_FEATURES_CODE_INTERPRETER: false
-      USER_PERMISSIONS_FEATURES_FOLDERS: false
-      USER_PERMISSIONS_FEATURES_NOTES: false
-      USER_PERMISSIONS_FEATURES_CHANNELS: false
-      USER_PERMISSIONS_FEATURES_MEMORIES: false
-      USER_PERMISSIONS_FEATURES_CALENDAR: false
-      USER_PERMISSIONS_FEATURES_AUTOMATIONS: false
-      USER_PERMISSIONS_FEATURES_API_KEYS: false
-      OPENAI_API_BASE_URL: http://pipelines:9099
-      OPENAI_API_BASE_URLS: http://pipelines:9099
-      OPENAI_API_KEY: ${PIPELINES_API_KEY:-local_pipeline_key}
-      OPENAI_API_KEYS: ${PIPELINES_API_KEY:-local_pipeline_key}
-    ports:
-      - "${OPEN_WEBUI_PORT:-3002}:8080"
-    volumes:
-      - open_webui_data:/app/backend/data
-    depends_on:
-      - pipelines
-    restart: unless-stopped
-
-  pipelines:
-    image: ghcr.io/open-webui/pipelines:main
-    environment:
-      PIPELINES_API_KEY: ${PIPELINES_API_KEY:-local_pipeline_key}
-      KNOWLEDGE_ASSISTANT_BACKEND_URL: http://backend:8000
-    ports:
-      - "${PIPELINES_PORT:-9099}:9099"
-    volumes:
-      - ./pipelines:/app/pipelines
     depends_on:
       - backend
     restart: unless-stopped
@@ -158,4 +86,3 @@ volumes:
   postgres_data:
   meili_data:
   qdrant_data:
-  open_webui_data:

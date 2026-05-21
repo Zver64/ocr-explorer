@@ -3,12 +3,10 @@ const API_BASE_URL =
 
 export type AppSettings = {
   knowledge_base_path: string;
-  llm_base_url: string;
-  llm_model: string;
+  embedding_base_url: string;
   embedding_model: string;
   chunk_size: number;
   chunk_overlap: number;
-  ocr_backend: string;
 };
 
 export type IndexStatus = {
@@ -31,14 +29,6 @@ export type SearchResult = {
   page?: number | null;
   section?: string | null;
   snippet: string;
-  score?: number | null;
-};
-
-export type Source = {
-  file_name: string;
-  path: string;
-  page?: number | null;
-  chunk: string;
   score?: number | null;
 };
 
@@ -71,10 +61,10 @@ export const api = {
   getSettings: () => request<AppSettings>("/settings"),
   saveSettings: (settings: AppSettings) =>
     request<AppSettings>("/settings", { method: "POST", body: JSON.stringify(settings) }),
-  checkLlm: () => request<{ status: string }>("/settings/check-llm", { method: "POST" }),
+  checkEmbeddings: () => request<{ status: string }>("/settings/check-embeddings", { method: "POST" }),
   models: (baseUrl?: string) => {
     const params = baseUrl ? `?base_url=${encodeURIComponent(baseUrl)}` : "";
-    return request<{ models: ProviderModel[] }>(`/llm/models${params}`);
+    return request<{ models: ProviderModel[] }>(`/embedding/models${params}`);
   },
   startIndex: () => request<{ job_id: string; status: string }>("/index/start", { method: "POST" }),
   stopIndex: () => request<{ status: string }>("/index/stop", { method: "POST" }),
@@ -89,9 +79,4 @@ export const api = {
     if (folder) params.set("folder", folder);
     return request<SearchResult[]>(`/search?${params.toString()}`);
   },
-  chat: (message: string, filters: Record<string, unknown>, topK = 8) =>
-    request<{ answer: string; sources: Source[] }>("/chat", {
-      method: "POST",
-      body: JSON.stringify({ message, filters, top_k: topK }),
-    }),
 };
