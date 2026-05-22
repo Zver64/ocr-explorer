@@ -1,6 +1,6 @@
-# Local Knowledge Assistant
+# ocr-explorer
 
-Локальный индексатор и поисковый API для пользовательской базы знаний без SaaS API.
+Локальная утилита для OCR, индексации и поиска по пользовательским документам без SaaS API.
 
 ## Stack
 
@@ -27,7 +27,7 @@ Open:
 - Tool server: http://localhost:8000/tools
 - Tool spec: http://localhost:8000/tools/openapi.json
 
-The knowledge base path is configured only in `.env` / Docker Compose:
+The document folder path is configured only in `.env` / Docker Compose:
 
 ```env
 KNOWLEDGE_BASE_PATH=/absolute/path/to/your/knowledge
@@ -35,19 +35,17 @@ KNOWLEDGE_BASE_PATH=/absolute/path/to/your/knowledge
 
 The backend mounts that host directory read-only at `/data/knowledge` inside the container. The UI does not choose or display the host folder path.
 
-## External OpenWebUI Integration
+## External Tool Integration
 
-This app does not ship or manage OpenWebUI. It only indexes the local knowledge base and exposes search APIs.
+This app does not ship or manage a chat UI. It only indexes local documents and exposes search APIs.
 
-Install and run OpenWebUI separately if you want a chat UI. Then connect this app as an OpenAPI Tool Server:
+Any external client that supports OpenAPI tools can connect to:
 
 ```txt
 http://localhost:8000/tools
 ```
 
-In OpenWebUI: Settings -> Tools -> add the URL above. If OpenWebUI itself runs in Docker as a global tool server, use a host-reachable URL instead, for example `http://host.docker.internal:8000/tools` or the LAN IP of this machine.
-
-For best behavior, use a model with tool/function calling and enable Native function calling in Chat Controls when your model supports it.
+If the external client runs in Docker, use a host-reachable URL instead, for example `http://host.docker.internal:8000/tools` or the LAN IP of this machine.
 
 The tool base path is configured once through `TOOL_BASE_PATH` and defaults to `/tools`. The HTTP routes, tool discovery response, and generated OpenAPI tool schema all use that same value.
 
@@ -58,9 +56,7 @@ POST /tools/files
 POST /tools/search
 ```
 
-OpenWebUI remains responsible for the chat model and tool-calling behavior. The model should call `list_local_knowledge_files` when the user asks for file lists, such as PDF documents. It should call `search_local_knowledge_base` whenever it needs information inside local documents. Search performs hybrid retrieval over filenames, paths, extracted text, OCR text, and vectors, then returns matching fragments with sources.
-
-This is intentionally different from the removed Pipelines integration: the AI model can now decide which search queries to run, call the search tool multiple times with names/dates/entities, and then answer from the returned fragments.
+`list_local_knowledge_files` returns file metadata lists. `search_local_knowledge_base` performs hybrid retrieval over filenames, paths, extracted text, OCR text, and vectors, then returns matching fragments with sources.
 
 ## Docker commands
 
@@ -112,7 +108,7 @@ Implemented skeleton includes:
 - Docling parser adapter for PDF, Word, Excel, PowerPoint, OpenDocument, RTF, and images when Docling is installed;
 - chunking, Meilisearch indexing, Qdrant vector upsert;
 - OpenAI-compatible embedding client;
-- OpenAPI tool endpoint for external OpenWebUI integration;
+- OpenAPI tool endpoint for external integrations;
 - React UI for settings, indexing status, and search.
 
 Heavy document parsing, OCR quality, reranking, and previews are intentionally adapter-based so the underlying open-source components can be swapped without changing API contracts.
