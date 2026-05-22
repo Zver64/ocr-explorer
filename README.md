@@ -16,7 +16,7 @@
 
 ```bash
 cp .env.example .env
-# edit KNOWLEDGE_BASE_PATH, FRONTEND_PORT, and embedding settings
+# edit FRONTEND_PORT and embedding settings
 docker compose up -d
 ```
 
@@ -27,13 +27,23 @@ Open:
 - Tool server: http://localhost:8000/tools
 - Tool spec: http://localhost:8000/tools/openapi.json
 
-The document folder path is configured only in `.env` / Docker Compose:
+The document folder is selected from the Settings page with `Choose directory`. There is no default knowledge folder; indexing is blocked until a directory has been selected and synced.
+
+Indexing writes chunks to Postgres, keyword documents to Meilisearch, and embeddings to Qdrant. Select an embedding model before starting indexing:
 
 ```env
-KNOWLEDGE_BASE_PATH=/absolute/path/to/your/knowledge
+EMBEDDING_BASE_URL=http://host.docker.internal:1234/v1
+EMBEDDING_MODEL=your-embedding-model
 ```
 
-The backend mounts that host directory read-only at `/data/knowledge` inside the container. The UI does not choose or display the host folder path.
+Docling OCR is enabled by default. Table structure extraction is disabled because it is materially slower and is not required for text search:
+
+```env
+DOCLING_DO_OCR=true
+DOCLING_DO_TABLE_STRUCTURE=false
+```
+
+The backend Docker image installs Docling with the PyTorch CPU wheel index. This follows Docling's Linux CPU-only installation guidance and prevents PyTorch from pulling CUDA wheels into the container.
 
 ## External Tool Integration
 

@@ -1,10 +1,11 @@
 import { Search } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { api, type SearchResult } from "../api/client";
+import { api, type SearchMode, type SearchResult } from "../api/client";
 
 export default function SearchPage() {
   const [query, setQuery] = useState("");
+  const [mode, setMode] = useState<SearchMode>("exact");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
@@ -21,7 +22,7 @@ export default function SearchPage() {
       setLoading(true);
       setStatus("");
       api
-        .search(query)
+        .search(query, mode)
         .then((items) => {
           if (!active) return;
           setResults(items);
@@ -40,7 +41,7 @@ export default function SearchPage() {
       active = false;
       window.clearTimeout(timeout);
     };
-  }, [query]);
+  }, [query, mode]);
 
   return (
     <section className="page">
@@ -50,6 +51,10 @@ export default function SearchPage() {
       <div className="search-bar">
         <Search size={18} />
         <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Искать по названию, пути, содержимому и OCR-тексту" />
+        <select className="search-mode-select" value={mode} onChange={(event) => setMode(event.target.value as SearchMode)} aria-label="Режим поиска">
+          <option value="exact">Точный</option>
+          <option value="semantic">По смыслу</option>
+        </select>
       </div>
       {status ? <p className="notice error">{status}</p> : null}
       {loading ? <p className="notice loading-state">Ищу...</p> : null}

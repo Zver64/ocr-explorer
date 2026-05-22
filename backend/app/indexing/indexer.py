@@ -12,7 +12,7 @@ from app.config import settings
 from app.db.models import FileChunk, FileRecord, IndexingJob
 from app.db.session import SessionLocal, reset_engine_after_fork
 from app.indexing.chunking import chunk_text
-from app.indexing.file_scanner import ScannedFile, scan_files
+from app.indexing.file_scanner import ScannedFile, file_hash, scan_files
 from app.parsers.dispatcher import parse_document
 from app.rag.embeddings import LocalEmbeddingClient
 from app.search.meili import MeiliSearchService
@@ -64,6 +64,9 @@ class Indexer:
         finally:
             db.close()
 
+    def is_active(self) -> bool:
+        return bool(self._process and self._process.is_alive())
+
     def latest_status(self) -> IndexingJob | None:
         db = SessionLocal()
         try:
@@ -93,8 +96,12 @@ class Indexer:
         try:
             meili = MeiliSearchService()
             meili.ensure_index()
-            qdrant = QdrantStore()
             runtime_settings = load_runtime_settings(db)
+            qdrant = QdrantStore()
+            self._update_job(db, job_id, current_file="Preparing embedding model")
+            vector_size = self._embedding_vector_size(runtime_settings)
+            qdrant.ensure_collection(vector_size)
+            self._update_job(db, job_id, current_file="Scanning knowledge folder")
             files = scan_files(root)
             self._update_job(db, job_id, total_files=len(files))
             seen_paths = {str(item.path) for item in files}
@@ -112,7 +119,7 @@ class Indexer:
                     return
                 self._update_job(db, job_id, current_file=str(scanned.path))
                 try:
-                    self._process_file(db, meili, qdrant, scanned, runtime_settings)
+                    self._process_file(db, meili, qdrant, scanned, runtime_settings, vector_size)
                     self._increment_job(db, job_id, processed=1)
                 except Exception as exc:
                     self._record_failure(db, scanned, str(exc))
@@ -157,9 +164,36 @@ class Indexer:
         qdrant: QdrantStore,
         scanned: ScannedFile,
         runtime_settings: RuntimeSettings,
+        vector_size: int,
     ) -> None:
         existing = db.scalar(select(FileRecord).where(FileRecord.path == str(scanned.path)))
-        if existing and existing.content_hash == scanned.content_hash and existing.status == "indexed":
+        qdrant_index_is_current = (
+            existing is not None and qdrant.has_file(existing.id, existing.content_hash, vector_size)
+        )
+        if (
+            existing
+            and existing.size_bytes == scanned.size_bytes
+            and existing.modified_at == scanned.modified_at
+            and existing.status == "indexed"
+            and qdrant_index_is_current
+        ):
+            return
+
+        content_hash = file_hash(scanned.path)
+        if (
+            existing
+            and existing.content_hash == content_hash
+            and existing.status == "indexed"
+        ):
+            existing.file_name = scanned.file_name
+            existing.extension = scanned.extension
+            existing.mime_type = scanned.mime_type
+            existing.size_bytes = scanned.size_bytes
+            existing.modified_at = scanned.modified_at
+            existing.deleted_at = None
+            db.commit()
+            if not qdrant_index_is_current:
+                self._upsert_existing_vectors(db, qdrant, existing, runtime_settings)
             return
 
         file_record = existing or FileRecord(path=str(scanned.path))
@@ -168,7 +202,7 @@ class Indexer:
         file_record.mime_type = scanned.mime_type
         file_record.size_bytes = scanned.size_bytes
         file_record.modified_at = scanned.modified_at
-        file_record.content_hash = scanned.content_hash
+        file_record.content_hash = content_hash
         file_record.status = "processing"
         file_record.error_message = None
         file_record.deleted_at = None
@@ -213,11 +247,28 @@ class Indexer:
         try:
             self._upsert_vectors(qdrant, file_record, chunks, runtime_settings)
         except Exception as exc:
-            message = f"Vector indexing failed; keyword index is available: {exc}"[:4000]
+            message = f"Vector indexing failed: {exc}"[:4000]
             file_record.status = "failed"
             file_record.error_message = message
             db.commit()
             raise RuntimeError(message) from exc
+
+    def _upsert_existing_vectors(
+        self,
+        db: Session,
+        qdrant: QdrantStore,
+        file_record: FileRecord,
+        runtime_settings: RuntimeSettings,
+    ) -> None:
+        chunks = db.scalars(
+            select(FileChunk)
+            .where(FileChunk.file_id == file_record.id)
+            .order_by(FileChunk.chunk_index)
+        ).all()
+        self._upsert_vectors(qdrant, file_record, list(chunks), runtime_settings)
+        file_record.status = "indexed"
+        file_record.error_message = None
+        db.commit()
 
     def _upsert_vectors(
         self,
@@ -232,6 +283,10 @@ class Indexer:
         vectors = asyncio.run(LocalEmbeddingClient(runtime_settings).embed(texts))
         qdrant.upsert_chunks(file_record, chunks, vectors)
 
+    def _embedding_vector_size(self, runtime_settings: RuntimeSettings) -> int:
+        vector = asyncio.run(LocalEmbeddingClient(runtime_settings).embed(["dimension check"]))[0]
+        return len(vector)
+
     def _record_failure(self, db: Session, scanned: ScannedFile, message: str) -> None:
         file_record = db.scalar(select(FileRecord).where(FileRecord.path == str(scanned.path)))
         if not file_record:
@@ -241,11 +296,17 @@ class Indexer:
         file_record.mime_type = scanned.mime_type
         file_record.size_bytes = scanned.size_bytes
         file_record.modified_at = scanned.modified_at
-        file_record.content_hash = scanned.content_hash
+        file_record.content_hash = file_record.content_hash or self._safe_content_hash(scanned.path)
         file_record.status = "failed"
         file_record.error_message = message[:4000]
         db.add(file_record)
         db.commit()
+
+    def _safe_content_hash(self, path: Path) -> str:
+        try:
+            return file_hash(path)
+        except Exception:
+            return ""
 
     def _mark_deleted(
         self,

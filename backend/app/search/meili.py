@@ -25,6 +25,15 @@ class MeiliSearchService:
         self.client.wait_for_task(filterable_task.task_uid)
         self.client.wait_for_task(searchable_task.task_uid)
 
+    def reset_index(self) -> None:
+        try:
+            task = self.client.delete_index(INDEX_NAME)
+            self.client.wait_for_task(task.task_uid)
+        except MeilisearchApiError:
+            pass
+        self.index = self.client.index(INDEX_NAME)
+        self.ensure_index()
+
     def upsert_chunks(self, file: FileRecord, chunks: list[FileChunk]) -> None:
         docs = [
             {

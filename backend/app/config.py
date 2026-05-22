@@ -10,7 +10,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     app_port: int = 8000
-    knowledge_base_path: Path = Path("/data/knowledge")
+    knowledge_base_path: str = ""
+    synced_knowledge_path: Path = Path("/app/data/synced-knowledge")
 
     postgres_host: str = "postgres"
     postgres_port: int = 5432
@@ -23,6 +24,7 @@ class Settings(BaseSettings):
 
     qdrant_host: str = "http://qdrant:6333"
     qdrant_collection: str = "knowledge_chunks"
+    vector_score_threshold: float = 0.34
 
     embedding_base_url: str = Field(
         default="http://host.docker.internal:1234/v1",
@@ -33,6 +35,9 @@ class Settings(BaseSettings):
     chunk_size: int = 1000
     chunk_overlap: int = 150
     ocr_backend: str = "docling"
+    docling_do_ocr: bool = True
+    docling_do_table_structure: bool = False
+    docling_artifacts_path: Path | None = None
 
     tool_base_path: str = "/tools"
 

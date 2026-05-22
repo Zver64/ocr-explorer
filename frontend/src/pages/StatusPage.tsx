@@ -1,4 +1,4 @@
-import { Loader2, Play, Square } from "lucide-react";
+import { Loader2, Play, Square, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { api, type IndexStatus } from "../api/client";
@@ -24,7 +24,7 @@ export default function StatusPage() {
   const [failedFiles, setFailedFiles] = useState<FileRow[]>([]);
   const [notice, setNotice] = useState("");
   const [noticeType, setNoticeType] = useState<"info" | "error">("info");
-  const [pendingAction, setPendingAction] = useState<"start" | "stop" | null>(null);
+  const [pendingAction, setPendingAction] = useState<"start" | "stop" | "reset" | null>(null);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
 
   const refresh = async (showErrors = true) => {
@@ -90,6 +90,23 @@ export default function StatusPage() {
     }
   };
 
+  const reset = async () => {
+    setPendingAction("reset");
+    setNotice("Сбрасываю индекс...");
+    setNoticeType("info");
+    try {
+      await api.resetIndex();
+      setNotice("Индекс сброшен. Запустите индексацию заново.");
+      setNoticeType("info");
+      await refresh();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Не удалось сбросить индекс");
+      setNoticeType("error");
+    } finally {
+      setPendingAction(null);
+    }
+  };
+
   const processed = status?.processed_files ?? 0;
   const total = status?.total_files ?? 0;
   const progress = total > 0 ? Math.round((processed / total) * 100) : 0;
@@ -108,6 +125,10 @@ export default function StatusPage() {
           <button onClick={() => void stop()} disabled={(!isRunning && !isStopping) || pendingAction !== null} type="button">
             {pendingAction === "stop" ? <Loader2 className="spin-icon" size={16} /> : <Square size={16} />}
             {pendingAction === "stop" || isStopping ? "Останавливаю..." : "Остановить"}
+          </button>
+          <button className="danger-button" onClick={() => void reset()} disabled={isRunning || isStopping || pendingAction !== null} type="button">
+            {pendingAction === "reset" ? <Loader2 className="spin-icon" size={16} /> : <Trash2 size={16} />}
+            {pendingAction === "reset" ? "Сбрасываю..." : "Сбросить индекс"}
           </button>
         </div>
       </header>

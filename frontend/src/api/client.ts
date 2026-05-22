@@ -7,6 +7,7 @@ export type AppSettings = {
   embedding_model: string;
   chunk_size: number;
   chunk_overlap: number;
+  vector_score_threshold: number;
 };
 
 export type IndexStatus = {
@@ -32,14 +33,22 @@ export type SearchResult = {
   score?: number | null;
 };
 
+export type SearchMode = "exact" | "semantic";
+
 export type ProviderModel = {
   id: string;
   owned_by?: string | null;
 };
 
+export type SyncedDirectoryFile = {
+  file: File;
+  relativePath: string;
+};
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const isFormData = init?.body instanceof FormData;
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    headers: { ...(isFormData ? {} : { "Content-Type": "application/json" }), ...(init?.headers ?? {}) },
     ...init,
   });
   if (!response.ok) {
@@ -61,20 +70,33 @@ export const api = {
   getSettings: () => request<AppSettings>("/settings"),
   saveSettings: (settings: AppSettings) =>
     request<AppSettings>("/settings", { method: "POST", body: JSON.stringify(settings) }),
-  checkEmbeddings: () => request<{ status: string }>("/settings/check-embeddings", { method: "POST" }),
+  syncDirectory: (directoryName: string, files: SyncedDirectoryFile[]) => {
+    const body = new FormData();
+    body.append("directory_name", directoryName);
+    for (const { file, relativePath } of files) {
+      body.append("files", file);
+      body.append("relative_paths", relativePath);
+    }
+    return request<{ path: string; saved_files: number; skipped_files: number }>("/sync/directory", {
+      method: "POST",
+      body,
+      headers: {},
+    });
+  },
   models: (baseUrl?: string) => {
     const params = baseUrl ? `?base_url=${encodeURIComponent(baseUrl)}` : "";
     return request<{ models: ProviderModel[] }>(`/embedding/models${params}`);
   },
   startIndex: () => request<{ job_id: string; status: string }>("/index/start", { method: "POST" }),
   stopIndex: () => request<{ status: string }>("/index/stop", { method: "POST" }),
+  resetIndex: () => request<{ status: string }>("/index/reset", { method: "POST" }),
   indexStatus: () => request<IndexStatus>("/index/status"),
   indexFiles: (status?: string) =>
     request<Array<{ id: string; file_name: string; path: string; status: string; error_message?: string }>>(
       `/index/files${status ? `?status=${encodeURIComponent(status)}` : ""}`,
     ),
-  search: (query: string, fileType = "", folder = "") => {
-    const params = new URLSearchParams({ q: query, limit: "20" });
+  search: (query: string, mode: SearchMode = "exact", fileType = "", folder = "") => {
+    const params = new URLSearchParams({ q: query, mode, limit: "20" });
     if (fileType) params.set("type", fileType);
     if (folder) params.set("folder", folder);
     return request<SearchResult[]>(`/search?${params.toString()}`);

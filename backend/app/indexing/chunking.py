@@ -17,8 +17,15 @@ def hash_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def is_searchable_text(text: str) -> bool:
+    cleaned = re.sub(r"<!--\s*image\s*-->", " ", text, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\W+", "", cleaned, flags=re.UNICODE)
+    return len(cleaned) >= 3
+
+
 def chunk_text(text: str, chunk_size: int, chunk_overlap: int) -> list[TextChunk]:
-    normalized = re.sub(r"\n{3,}", "\n\n", text).strip()
+    normalized = re.sub(r"<!--\s*image\s*-->", " ", text, flags=re.IGNORECASE)
+    normalized = re.sub(r"\n{3,}", "\n\n", normalized).strip()
     if not normalized:
         return []
 
@@ -58,5 +65,5 @@ def chunk_text(text: str, chunk_size: int, chunk_overlap: int) -> list[TextChunk
     return [
         TextChunk(chunk_index=index, text=chunk, text_hash=hash_text(chunk), metadata={})
         for index, chunk in enumerate(chunks)
-        if chunk
+        if is_searchable_text(chunk)
     ]

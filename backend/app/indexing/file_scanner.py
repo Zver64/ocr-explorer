@@ -15,7 +15,6 @@ class ScannedFile:
     mime_type: str | None
     size_bytes: int
     modified_at: datetime
-    content_hash: str
 
 
 def file_hash(path: Path, block_size: int = 1024 * 1024) -> str:
@@ -40,7 +39,6 @@ def scan_files(root: Path) -> list[ScannedFile]:
                 mime_type=mimetypes.guess_type(path.name)[0],
                 size_bytes=stat.st_size,
                 modified_at=datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc),
-                content_hash=file_hash(path),
             )
         )
     return files

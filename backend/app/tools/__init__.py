@@ -19,15 +19,26 @@ TOOL_DEFINITIONS = [
         response_schema={"$ref": "#/components/schemas/KnowledgeFileListResponse"},
     ),
     ToolDefinition(
-        route="/search",
-        operation_id="search_local_knowledge_base",
-        summary="Search local knowledge base",
+        route="/search/exact",
+        operation_id="exact_search_local_knowledge_base",
+        summary="Exact search local knowledge base",
         description=(
-            "Search indexed local documents by filename, path, extracted text, and OCR text. "
-            "Use this tool whenever the user asks about information inside documents, files, "
-            "records, IDs, contracts, personal documents, or any information that may live in "
-            "the local knowledge base. Generate focused search queries yourself; call multiple "
-            "times with alternate names, dates, entities, or document types when needed."
+            "Exact Meilisearch keyword search over indexed local documents by filename, path, "
+            "extracted text, and OCR text. Use for literal words, names, numbers, document titles, "
+            "IDs, and phrases the user expects to appear in the source text."
+        ),
+        request_model=KnowledgeSearchRequest,
+        response_schema={"$ref": "#/components/schemas/KnowledgeSearchResponse"},
+    ),
+    ToolDefinition(
+        route="/search/semantic",
+        operation_id="semantic_search_local_knowledge_base",
+        summary="Semantic search local knowledge base",
+        description=(
+            "Semantic Qdrant vector search over indexed local documents. Use for meaning-based "
+            "questions where the user's wording may differ from the source text. Do not use for "
+            "literal identifiers, exact names, exact numbers, or when the user is checking whether "
+            "a specific word exists."
         ),
         request_model=KnowledgeSearchRequest,
         response_schema={"$ref": "#/components/schemas/KnowledgeSearchResponse"},

@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -6,6 +7,7 @@ from pydantic import BaseModel, Field
 from app.files import SUPPORTED_EXTENSIONS
 
 SUPPORTED_FILE_TYPES = ", ".join(sorted(extension.lstrip(".") for extension in SUPPORTED_EXTENSIONS))
+SearchMode = Literal["exact", "semantic"]
 
 class AppSettings(BaseModel):
     knowledge_base_path: str
@@ -13,6 +15,7 @@ class AppSettings(BaseModel):
     embedding_model: str
     chunk_size: int
     chunk_overlap: int
+    vector_score_threshold: float = Field(default=0.65, ge=0, le=1)
 
 
 class ProviderModel(BaseModel):

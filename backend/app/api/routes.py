@@ -2,14 +2,16 @@ from pathlib import Path
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db.models import FileChunk, FileRecord
 from app.db.session import SessionLocal, get_db
+from app.files.sync import replace_synced_directory, safe_directory_name
 from app.indexing.indexer import indexer
+from app.indexing.reset import index_settings_changed, reset_indexes
 from app.schemas.api import (
     AppSettings,
     IndexStatus,
@@ -19,10 +21,11 @@ from app.schemas.api import (
     KnowledgeSearchResponse,
     ProviderModel,
     ProviderModelsResponse,
+    SearchMode,
     SearchResult,
 )
 from app.search.files import list_indexed_files
-from app.search.hybrid import hybrid_search
+from app.search.hybrid import exact_search, semantic_search
 from app.search.meili import MeiliSearchService
 from app.search.qdrant_store import QdrantStore
 from app.settings_store import load_runtime_settings, save_runtime_settings, to_api_settings
@@ -61,20 +64,17 @@ def get_settings(db: Session = Depends(get_db)) -> AppSettings:
 
 @router.post("/settings", response_model=AppSettings)
 def update_settings(payload: AppSettings, db: Session = Depends(get_db)) -> AppSettings:
+    before = load_runtime_settings(db)
+    reset_required = index_settings_changed(before, payload)
+    if reset_required and indexer.is_active():
+        raise HTTPException(
+            status_code=409,
+            detail="Stop indexing before changing index settings.",
+        )
     runtime = save_runtime_settings(db, payload)
+    if reset_required:
+        reset_indexes(db)
     return to_api_settings(runtime)
-
-
-@router.post("/settings/check-embeddings")
-async def check_embeddings(db: Session = Depends(get_db)) -> dict:
-    runtime = load_runtime_settings(db)
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            response = await client.get(f"{runtime.embedding_base_url.rstrip('/')}/models")
-            response.raise_for_status()
-        return {"status": "ok"}
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Embedding endpoint unavailable: {exc}") from exc
 
 
 @router.get("/embedding/models", response_model=ProviderModelsResponse)
@@ -103,8 +103,16 @@ async def embedding_models(
 @router.post("/index/start")
 def start_indexing(db: Session = Depends(get_db)) -> dict:
     runtime = load_runtime_settings(db)
+    if not runtime.knowledge_base_path:
+        raise HTTPException(
+            status_code=400,
+            detail="Choose a knowledge folder before indexing.",
+        )
     if not runtime.embedding_model:
-        raise HTTPException(status_code=400, detail="Select an embedding model before indexing.")
+        raise HTTPException(
+            status_code=400,
+            detail="Select an embedding model before indexing.",
+        )
     try:
         job_id = indexer.start(Path(runtime.knowledge_base_path))
     except RuntimeError as exc:
@@ -116,6 +124,47 @@ def start_indexing(db: Session = Depends(get_db)) -> dict:
 def stop_indexing() -> dict:
     indexer.stop()
     return {"status": "stopping"}
+
+
+@router.post("/index/reset")
+def reset_index(db: Session = Depends(get_db)) -> dict:
+    if indexer.is_active():
+        raise HTTPException(status_code=409, detail="Stop indexing before resetting the index.")
+    reset_indexes(db)
+    return {"status": "reset"}
+
+
+@router.post("/sync/directory")
+async def sync_directory(
+    files: list[UploadFile] = File(...),
+    relative_paths: list[str] = Form(...),
+    directory_name: str = Form(...),
+    db: Session = Depends(get_db),
+) -> dict:
+    if indexer.is_active():
+        raise HTTPException(status_code=409, detail="Stop indexing before syncing a directory.")
+    try:
+        target_root = settings.synced_knowledge_path / safe_directory_name(directory_name)
+        result = await replace_synced_directory(
+            target_root,
+            files,
+            relative_paths,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Backend cannot write to synced knowledge storage: {exc}",
+        ) from exc
+
+    runtime = load_runtime_settings(db)
+    payload = to_api_settings(runtime)
+    payload.knowledge_base_path = result["path"]
+    saved_runtime = save_runtime_settings(db, payload)
+    reset_indexes(db)
+    result["path"] = str(saved_runtime.knowledge_base_path)
+    return result
 
 
 @router.get("/index/status", response_model=IndexStatus)
@@ -158,8 +207,9 @@ def indexed_files(
 
 
 @router.get("/search", response_model=list[SearchResult])
-def search(
+async def search(
     q: str,
+    mode: SearchMode = "exact",
     type: str | None = None,
     folder: str | None = None,
     limit: int = Query(default=20, ge=1, le=100),
@@ -170,50 +220,36 @@ def search(
         filters["file_type"] = type
     if folder:
         filters["folder"] = folder
-    hits = MeiliSearchService().search(q, limit=limit, filters=filters)
-    file_ids = [UUID(hit["file_id"]) for hit in hits if hit.get("file_id")]
-    active_file_ids = set()
-    if file_ids:
-        active_file_ids = set(
-            db.scalars(
-                select(FileRecord.id).where(
-                    FileRecord.id.in_(file_ids),
-                    FileRecord.status == "indexed",
-                    FileRecord.deleted_at.is_(None),
-                )
-            ).all()
-        )
-    results = []
-    for hit in hits:
-        file_id = UUID(hit["file_id"])
-        if file_id not in active_file_ids:
-            continue
-        if folder and folder not in hit.get("path", ""):
-            continue
-        results.append(
-            SearchResult(
-                file_id=file_id,
-                chunk_id=UUID(hit["id"]),
-                file_name=hit["file_name"],
-                path=hit["path"],
-                extension=hit["extension"],
-                page=hit.get("page"),
-                section=hit.get("section"),
-                snippet=hit.get("_formatted", {}).get("text") or hit.get("text", ""),
-                score=hit.get("_rankingScore"),
-            )
-        )
-    return results
+    try:
+        if mode == "semantic":
+            return await semantic_search(db, q, filters, limit)
+        return exact_search(db, q, filters, limit)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail=f"Embedding endpoint unavailable: {exc}") from exc
 
 
-@router.post(f"{TOOL_BASE_PATH}/search", response_model=KnowledgeSearchResponse)
-async def tool_search(
+@router.post(f"{TOOL_BASE_PATH}/search/exact", response_model=KnowledgeSearchResponse)
+def tool_exact_search(
+    payload: KnowledgeSearchRequest,
+    db: Session = Depends(get_db),
+) -> KnowledgeSearchResponse:
+    filters = {"file_type": payload.file_type} if payload.file_type else {}
+    results = exact_search(db, payload.query, filters, payload.limit)
+    return KnowledgeSearchResponse(results=results)
+
+
+@router.post(f"{TOOL_BASE_PATH}/search/semantic", response_model=KnowledgeSearchResponse)
+async def tool_semantic_search(
     payload: KnowledgeSearchRequest,
     db: Session = Depends(get_db),
 ) -> KnowledgeSearchResponse:
     filters = {"file_type": payload.file_type} if payload.file_type else {}
     try:
-        results = await hybrid_search(db, payload.query, filters, payload.limit)
+        results = await semantic_search(db, payload.query, filters, payload.limit)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=503, detail=f"Embedding endpoint unavailable: {exc}") from exc
     return KnowledgeSearchResponse(results=results)

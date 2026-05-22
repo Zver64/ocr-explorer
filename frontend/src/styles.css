@@ -43,6 +43,10 @@ button:disabled {
   opacity: 0.55;
 }
 
+.danger-button {
+  background: #8b2f20;
+}
+
 input,
 select,
 textarea {
@@ -172,6 +176,33 @@ label {
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
+.path-display {
+  align-items: center;
+  background: #eef4ef;
+  border: 1px solid #cbd7ce;
+  border-radius: 8px;
+  color: #17211d;
+  display: flex;
+  min-height: 42px;
+  overflow: hidden;
+  padding: 10px 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.range-control {
+  align-items: center;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) 48px;
+}
+
+.range-control strong {
+  color: #17211d;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
 .empty-state {
   color: #60746a;
   padding: 10px 2px;
@@ -225,6 +256,16 @@ label {
 .search-bar input {
   border: 0;
   outline: none;
+}
+
+.search-mode-select {
+  border: 0;
+  border-left: 1px solid #d9e2dc;
+  border-radius: 0;
+  color: #365247;
+  min-height: 42px;
+  padding-left: 12px;
+  width: auto;
 }
 
 .result-list,
