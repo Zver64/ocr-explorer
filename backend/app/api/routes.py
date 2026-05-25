@@ -14,6 +14,7 @@ from app.files.sync import replace_synced_directory, safe_directory_name
 from app.indexing.indexer import indexer
 from app.indexing.events import index_event_stream
 from app.indexing.reset import index_settings_changed, reset_indexes
+from app.rag.embeddings import LocalEmbeddingClient
 from app.schemas.api import (
     AppSettings,
     IndexStatus,
@@ -102,6 +103,18 @@ async def embedding_models(
     return ProviderModelsResponse(models=models)
 
 
+@router.post("/embedding/check")
+async def check_embedding_provider(db: Session = Depends(get_db)) -> dict:
+    runtime = load_runtime_settings(db)
+    if not runtime.embedding_model:
+        raise HTTPException(status_code=400, detail="Select an embedding model before syncing a directory.")
+    try:
+        vector = (await LocalEmbeddingClient(runtime).embed(["dimension check"], timeout=15))[0]
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Embedding provider unavailable: {exc}") from exc
+    return {"status": "ok", "vector_size": len(vector)}
+
+
 @router.post("/index/stop")
 def stop_indexing() -> dict:
     indexer.stop()
@@ -136,6 +149,10 @@ async def sync_directory(
             status_code=400,
             detail="Select an embedding model before syncing a directory.",
         )
+    try:
+        await LocalEmbeddingClient(runtime).embed(["dimension check"], timeout=15)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Embedding provider unavailable: {exc}") from exc
     try:
         target_root = settings.synced_knowledge_path / safe_directory_name(directory_name)
         result = await replace_synced_directory(

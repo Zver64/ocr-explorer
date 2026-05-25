@@ -12,10 +12,10 @@ class LocalEmbeddingClient:
         self.settings = runtime_settings
         self.base_url = runtime_settings.embedding_base_url.rstrip("/")
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
+    async def embed(self, texts: list[str], timeout: float = 120) -> list[list[float]]:
         if not self.settings.embedding_model:
             raise RuntimeError("Embedding model is not selected")
-        async with httpx.AsyncClient(timeout=120) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(
                 f"{self.base_url}/embeddings",
                 json={"model": self.settings.embedding_model, "input": texts},

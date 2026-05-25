@@ -98,6 +98,7 @@ export const api = {
     const params = baseUrl ? `?base_url=${encodeURIComponent(baseUrl)}` : "";
     return request<{ models: ProviderModel[] }>(`/embedding/models${params}`);
   },
+  checkEmbeddings: () => request<{ status: string; vector_size: number }>("/embedding/check", { method: "POST" }),
   stopIndex: () => request<{ status: string }>("/index/stop", { method: "POST" }),
   resetIndex: () => request<{ status: string }>("/index/reset", { method: "POST" }),
   search: (query: string, mode: SearchMode = "exact", fileType = "", folder = "") => {

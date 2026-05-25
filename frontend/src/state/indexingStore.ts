@@ -46,6 +46,13 @@ export const useIndexingStore = create<IndexingState>((set, get) => ({
     }
 
     try {
+      set({
+        pendingAction: "sync",
+        notice: "Проверяю embedding-модель...",
+        noticeType: "info",
+      });
+      await api.checkEmbeddings();
+
       const directory = await window.showDirectoryPicker();
       const abortController = new AbortController();
       syncAbortController = abortController;
