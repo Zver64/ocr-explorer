@@ -100,26 +100,6 @@ async def embedding_models(
     return ProviderModelsResponse(models=models)
 
 
-@router.post("/index/start")
-def start_indexing(db: Session = Depends(get_db)) -> dict:
-    runtime = load_runtime_settings(db)
-    if not runtime.knowledge_base_path:
-        raise HTTPException(
-            status_code=400,
-            detail="Choose a knowledge folder before indexing.",
-        )
-    if not runtime.embedding_model:
-        raise HTTPException(
-            status_code=400,
-            detail="Select an embedding model before indexing.",
-        )
-    try:
-        job_id = indexer.start(Path(runtime.knowledge_base_path))
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return {"job_id": str(job_id), "status": "running"}
-
-
 @router.post("/index/stop")
 def stop_indexing() -> dict:
     indexer.stop()
@@ -143,6 +123,12 @@ async def sync_directory(
 ) -> dict:
     if indexer.is_active():
         raise HTTPException(status_code=409, detail="Stop indexing before syncing a directory.")
+    runtime = load_runtime_settings(db)
+    if not runtime.embedding_model:
+        raise HTTPException(
+            status_code=400,
+            detail="Select an embedding model before syncing a directory.",
+        )
     try:
         target_root = settings.synced_knowledge_path / safe_directory_name(directory_name)
         result = await replace_synced_directory(
@@ -158,12 +144,17 @@ async def sync_directory(
             detail=f"Backend cannot write to synced knowledge storage: {exc}",
         ) from exc
 
-    runtime = load_runtime_settings(db)
     payload = to_api_settings(runtime)
     payload.knowledge_base_path = result["path"]
     saved_runtime = save_runtime_settings(db, payload)
     reset_indexes(db)
     result["path"] = str(saved_runtime.knowledge_base_path)
+    try:
+        job_id = indexer.start(Path(saved_runtime.knowledge_base_path))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    result["job_id"] = str(job_id)
+    result["status"] = "running"
     return result
 
 

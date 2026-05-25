@@ -10,7 +10,6 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     app_port: int = 8000
-    knowledge_base_path: str = ""
     synced_knowledge_path: Path = Path("/app/data/synced-knowledge")
 
     postgres_host: str = "postgres"

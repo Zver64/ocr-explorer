@@ -23,7 +23,7 @@ class RuntimeSettings:
 
 def default_runtime_settings() -> RuntimeSettings:
     return RuntimeSettings(
-        knowledge_base_path=settings.knowledge_base_path,
+        knowledge_base_path="",
         embedding_base_url=settings.embedding_base_url,
         embedding_model=settings.embedding_model,
         chunk_size=settings.chunk_size,

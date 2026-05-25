@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import SearchPage from "./pages/SearchPage";
 import SettingsPage from "./pages/SettingsPage";
 import StatusPage from "./pages/StatusPage";
+import { startIndexingStatusPolling } from "./state/indexingStore";
 
 type Page = "settings" | "search" | "status";
 type NavItem = { id: Page; label: string; icon: LucideIcon };
@@ -31,6 +32,10 @@ export default function App() {
     const onHashChange = () => setPage(pageFromHash());
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  useEffect(() => {
+    startIndexingStatusPolling();
   }, []);
 
   const navigate = (nextPage: Page) => {

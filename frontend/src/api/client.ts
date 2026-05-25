@@ -70,7 +70,7 @@ export const api = {
   getSettings: () => request<AppSettings>("/settings"),
   saveSettings: (settings: AppSettings) =>
     request<AppSettings>("/settings", { method: "POST", body: JSON.stringify(settings) }),
-  syncDirectory: (directoryName: string, files: SyncedDirectoryFile[]) => {
+  syncDirectory: (directoryName: string, files: SyncedDirectoryFile[], signal?: AbortSignal) => {
     const body = new FormData();
     body.append("directory_name", directoryName);
     for (const { file, relativePath } of files) {
@@ -81,13 +81,13 @@ export const api = {
       method: "POST",
       body,
       headers: {},
+      signal,
     });
   },
   models: (baseUrl?: string) => {
     const params = baseUrl ? `?base_url=${encodeURIComponent(baseUrl)}` : "";
     return request<{ models: ProviderModel[] }>(`/embedding/models${params}`);
   },
-  startIndex: () => request<{ job_id: string; status: string }>("/index/start", { method: "POST" }),
   stopIndex: () => request<{ status: string }>("/index/stop", { method: "POST" }),
   resetIndex: () => request<{ status: string }>("/index/reset", { method: "POST" }),
   indexStatus: () => request<IndexStatus>("/index/status"),

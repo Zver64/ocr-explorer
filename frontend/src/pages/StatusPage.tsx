@@ -1,15 +1,6 @@
-import { Loader2, Play, Square, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { FolderSync, Loader2, Square, Trash2 } from "lucide-react";
 
-import { api, type IndexStatus } from "../api/client";
-
-type FileRow = {
-  id: string;
-  file_name: string;
-  path: string;
-  status: string;
-  error_message?: string;
-};
+import { useIndexingStore } from "../state/indexingStore";
 
 const statusLabels: Record<string, string> = {
   idle: "ожидание",
@@ -20,92 +11,15 @@ const statusLabels: Record<string, string> = {
 };
 
 export default function StatusPage() {
-  const [status, setStatus] = useState<IndexStatus | null>(null);
-  const [failedFiles, setFailedFiles] = useState<FileRow[]>([]);
-  const [notice, setNotice] = useState("");
-  const [noticeType, setNoticeType] = useState<"info" | "error">("info");
-  const [pendingAction, setPendingAction] = useState<"start" | "stop" | "reset" | null>(null);
-  const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
-
-  const refresh = async (showErrors = true) => {
-    try {
-      const [nextStatus, failures] = await Promise.all([api.indexStatus(), api.indexFiles("failed")]);
-      setStatus(nextStatus);
-      setFailedFiles(failures);
-      if (nextStatus.status === "running" && pendingAction === "start") {
-        setNotice("Индексация запущена.");
-        setNoticeType("info");
-        setPendingAction(null);
-      }
-      if (nextStatus.status !== "running" && pendingAction === "stop") {
-        setNotice("Индексация остановлена. Остановка применяется между файлами, текущий файл может завершиться первым.");
-        setNoticeType("info");
-        setPendingAction(null);
-      }
-      if (nextStatus.status === "stopping") {
-        setNotice("Останавливаю индексацию... Текущий файл может завершиться до остановки.");
-        setNoticeType("info");
-        setPendingAction(null);
-      }
-      setLastRefreshedAt(new Date());
-    } catch (error) {
-      if (showErrors) {
-        setNotice(error instanceof Error ? error.message : "Не удалось загрузить статус индексации");
-        setNoticeType("error");
-      }
-    }
-  };
-
-  useEffect(() => {
-    void refresh(false);
-    const interval = window.setInterval(() => void refresh(false), 3000);
-    return () => window.clearInterval(interval);
-  }, [pendingAction]);
-
-  const start = async () => {
-    setPendingAction("start");
-    setNotice("Запускаю индексацию...");
-    setNoticeType("info");
-    try {
-      await api.startIndex();
-      await refresh();
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Не удалось запустить индексацию");
-      setNoticeType("error");
-      setPendingAction(null);
-    }
-  };
-
-  const stop = async () => {
-    setPendingAction("stop");
-    setNotice("Останавливаю индексацию... Остановка применяется между файлами, текущий файл может завершиться первым.");
-    setNoticeType("info");
-    try {
-      await api.stopIndex();
-      await refresh();
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Не удалось остановить индексацию");
-      setNoticeType("error");
-      setPendingAction(null);
-    }
-  };
-
-  const reset = async () => {
-    setPendingAction("reset");
-    setNotice("Сбрасываю индекс...");
-    setNoticeType("info");
-    try {
-      await api.resetIndex();
-      setNotice("Индекс сброшен. Запустите индексацию заново.");
-      setNoticeType("info");
-      await refresh();
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Не удалось сбросить индекс");
-      setNoticeType("error");
-    } finally {
-      setPendingAction(null);
-    }
-  };
+  const status = useIndexingStore((state) => state.status);
+  const failedFiles = useIndexingStore((state) => state.failedFiles);
+  const notice = useIndexingStore((state) => state.notice);
+  const noticeType = useIndexingStore((state) => state.noticeType);
+  const pendingAction = useIndexingStore((state) => state.pendingAction);
+  const lastRefreshedAt = useIndexingStore((state) => state.lastRefreshedAt);
+  const syncDirectory = useIndexingStore((state) => state.syncDirectory);
+  const stop = useIndexingStore((state) => state.stop);
+  const reset = useIndexingStore((state) => state.reset);
 
   const processed = status?.processed_files ?? 0;
   const total = status?.total_files ?? 0;
@@ -118,11 +32,11 @@ export default function StatusPage() {
       <header className="split-header">
         <h1>Индексация</h1>
         <div className="button-row compact">
-          <button onClick={() => void start()} disabled={isRunning || isStopping || pendingAction !== null} type="button">
-            {pendingAction === "start" ? <Loader2 className="spin-icon" size={16} /> : <Play size={16} />}
-            {pendingAction === "start" ? "Запускаю..." : "Запустить"}
+          <button onClick={() => void syncDirectory()} disabled={isRunning || isStopping || pendingAction !== null} type="button">
+            {pendingAction === "sync" ? <Loader2 className="spin-icon" size={16} /> : <FolderSync size={16} />}
+            {pendingAction === "sync" ? "Синхронизирую..." : "Sync directory"}
           </button>
-          <button onClick={() => void stop()} disabled={(!isRunning && !isStopping) || pendingAction !== null} type="button">
+          <button onClick={() => void stop()} disabled={pendingAction === "reset" || pendingAction === "stop" || (!isRunning && !isStopping && pendingAction !== "sync")} type="button">
             {pendingAction === "stop" ? <Loader2 className="spin-icon" size={16} /> : <Square size={16} />}
             {pendingAction === "stop" || isStopping ? "Останавливаю..." : "Остановить"}
           </button>

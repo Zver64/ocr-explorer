@@ -8,7 +8,6 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.config import settings
 from app.db.models import FileChunk, FileRecord, IndexingJob
 from app.db.session import SessionLocal, reset_engine_after_fork
 from app.indexing.chunking import chunk_text
@@ -27,7 +26,7 @@ class Indexer:
         self._lock = Lock()
         self._job_id: UUID | None = None
 
-    def start(self, root: Path | None = None) -> UUID:
+    def start(self, root: Path) -> UUID:
         with self._lock:
             if self._process and self._process.is_alive():
                 if self._stop.is_set():
@@ -43,9 +42,7 @@ class Indexer:
                 self._job_id = job.id
             finally:
                 db.close()
-            self._process = Process(
-                target=self._run, args=(self._job_id, root or settings.knowledge_base_path), daemon=True
-            )
+            self._process = Process(target=self._run, args=(self._job_id, root), daemon=True)
             self._process.start()
             return self._job_id
 

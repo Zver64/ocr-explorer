@@ -27,7 +27,7 @@ Open:
 - Tool server: http://localhost:8000/tools
 - Tool spec: http://localhost:8000/tools/openapi.json
 
-The document folder is selected from the Settings page with `Choose directory`. There is no default knowledge folder; indexing is blocked until a directory has been selected and synced.
+The document folder is selected from the Indexing page with `Sync directory`. Like OpenWebUI, this action opens the directory picker, uploads the selected directory, resets the existing index, and starts indexing immediately.
 
 Indexing writes chunks to Postgres, keyword documents to Meilisearch, and embeddings to Qdrant. Select an embedding model before starting indexing:
 
