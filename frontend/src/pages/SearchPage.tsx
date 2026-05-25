@@ -69,7 +69,7 @@ export default function SearchPage() {
                 <span>{result.extension}</span>
               </div>
               <div className="path">{result.path}</div>
-              <p>{result.snippet}</p>
+              <p className="result-snippet">{result.snippet}</p>
             </article>
           ))
         )}
