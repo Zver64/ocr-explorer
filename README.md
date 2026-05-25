@@ -17,7 +17,7 @@
 ```bash
 cp .env.example .env
 # edit FRONTEND_PORT and embedding settings
-docker compose up -d
+docker compose --profile cpu up -d
 ```
 
 Open:
@@ -84,19 +84,19 @@ cd /Users/geminis/Develop/ai_library
 Start containers:
 
 ```bash
-docker compose up -d
+docker compose --profile cpu up -d
 ```
 
 Start containers and rebuild images after code or `.env` changes:
 
 ```bash
-docker compose up -d --build
+docker compose --profile cpu up -d --build
 ```
 
 Start containers with GPU access on a host where Docker exposes a supported GPU:
 
 ```bash
-docker compose up -d --build --gpus all
+docker compose --profile gpu up -d --build
 ```
 
 Stop and remove this project's containers and network:
