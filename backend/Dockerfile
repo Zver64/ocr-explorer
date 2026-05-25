@@ -13,8 +13,6 @@ WORKDIR /app
 
 COPY pyproject.toml ./
 
-# Docling depends on PyTorch. For Linux CPU-only containers, Docling's docs
-# recommend the PyTorch CPU wheel index to avoid pulling CUDA wheels.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         build-essential \
@@ -30,7 +28,7 @@ RUN apt-get update \
         tesseract-ocr-rus \
     && python -m venv /opt/venv \
     && /opt/venv/bin/pip install --upgrade pip \
-    && /opt/venv/bin/pip install . --extra-index-url https://download.pytorch.org/whl/cpu \
+    && /opt/venv/bin/pip install . \
     && docling-tools models download layout --output-dir /opt/docling-models \
     && apt-get purge -y --auto-remove \
         build-essential \

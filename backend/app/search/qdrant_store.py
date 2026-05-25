@@ -47,11 +47,12 @@ class QdrantStore:
         return None
 
     def upsert_chunks(
-        self, file: FileRecord, chunks: list[FileChunk], vectors: list[list[float]]
+        self, file: FileRecord, chunks: list[FileChunk], vectors: list[list[float]], ensure_collection: bool = True
     ) -> None:
         if not chunks or not vectors:
             return
-        self.ensure_collection(len(vectors[0]))
+        if ensure_collection:
+            self.ensure_collection(len(vectors[0]))
         points = [
             models.PointStruct(
                 id=str(chunk.id),

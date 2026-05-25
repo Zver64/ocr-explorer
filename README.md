@@ -41,9 +41,14 @@ Docling OCR is enabled by default. Table structure extraction is disabled becaus
 ```env
 DOCLING_DO_OCR=true
 DOCLING_DO_TABLE_STRUCTURE=false
+DOCLING_ACCELERATOR_DEVICE=auto
+DOCLING_ACCELERATOR_NUM_THREADS=0
+DOCLING_OCR_BATCH_SIZE=4
+DOCLING_LAYOUT_BATCH_SIZE=64
+DOCLING_TABLE_BATCH_SIZE=4
 ```
 
-The backend Docker image installs Docling with the PyTorch CPU wheel index. This follows Docling's Linux CPU-only installation guidance and prevents PyTorch from pulling CUDA wheels into the container.
+Docling accelerator selection defaults to `auto`, so Docling uses the best device visible to the runtime and falls back to CPU when no supported accelerator is available.
 
 ## External Tool Integration
 
@@ -86,6 +91,12 @@ Start containers and rebuild images after code or `.env` changes:
 
 ```bash
 docker compose up -d --build
+```
+
+Start containers with GPU access on a host where Docker exposes a supported GPU:
+
+```bash
+docker compose up -d --build --gpus all
 ```
 
 Stop and remove this project's containers and network:

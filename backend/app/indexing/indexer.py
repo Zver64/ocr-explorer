@@ -1,4 +1,6 @@
 import asyncio
+import logging
+from time import perf_counter
 from datetime import datetime, timezone
 from multiprocessing import Event, Process
 from pathlib import Path
@@ -18,6 +20,8 @@ from app.rag.embeddings import LocalEmbeddingClient
 from app.search.meili import MeiliSearchService
 from app.search.qdrant_store import QdrantStore
 from app.settings_store import RuntimeSettings, load_runtime_settings
+
+logger = logging.getLogger(__name__)
 
 
 class Indexer:
@@ -119,7 +123,7 @@ class Indexer:
                     return
                 self._update_job(db, job_id, current_file=str(scanned.path))
                 try:
-                    self._process_file(db, meili, qdrant, scanned, runtime_settings, vector_size)
+                    self._process_file(db, meili, qdrant, scanned, runtime_settings, vector_size, job_id)
                     self._increment_job(db, job_id, processed=1)
                 except Exception as exc:
                     self._record_failure(db, scanned, str(exc))
@@ -166,7 +170,11 @@ class Indexer:
         scanned: ScannedFile,
         runtime_settings: RuntimeSettings,
         vector_size: int,
+        job_id: UUID,
     ) -> None:
+        file_started_at = perf_counter()
+        timings: dict[str, float] = {}
+
         existing = db.scalar(select(FileRecord).where(FileRecord.path == str(scanned.path)))
         qdrant_index_is_current = (
             existing is not None and qdrant.has_file(existing.id, existing.content_hash, vector_size)
@@ -224,7 +232,13 @@ class Indexer:
                 raise RuntimeError(message) from exc
             db.commit()
 
+        self._update_job(db, job_id, current_file=f"Parsing: {scanned.path}")
+        stage_started_at = perf_counter()
         parsed = parse_document(scanned.path)
+        timings["parse"] = perf_counter() - stage_started_at
+
+        self._update_job(db, job_id, current_file=f"Chunking: {scanned.path}")
+        stage_started_at = perf_counter()
         chunks = [
             FileChunk(
                 file_id=file_record.id,
@@ -239,21 +253,43 @@ class Indexer:
                 parsed.text, runtime_settings.chunk_size, runtime_settings.chunk_overlap
             )
         ]
+        timings["chunk"] = perf_counter() - stage_started_at
+
+        self._update_job(db, job_id, current_file=f"Saving chunks: {scanned.path}")
+        stage_started_at = perf_counter()
         db.add_all(chunks)
         file_record.status = "indexed"
         db.commit()
         for chunk in chunks:
             db.refresh(chunk)
+        timings["db"] = perf_counter() - stage_started_at
 
+        self._update_job(db, job_id, current_file=f"Updating keyword index: {scanned.path}")
+        stage_started_at = perf_counter()
         meili.upsert_chunks(file_record, chunks)
+        timings["meili"] = perf_counter() - stage_started_at
         try:
-            self._upsert_vectors(qdrant, file_record, chunks, runtime_settings)
+            self._update_job(db, job_id, current_file=f"Embedding and updating vector index: {scanned.path}")
+            stage_started_at = perf_counter()
+            self._upsert_vectors(qdrant, file_record, chunks, runtime_settings, ensure_collection=False)
+            timings["vector"] = perf_counter() - stage_started_at
         except Exception as exc:
             message = f"Vector indexing failed: {exc}"[:4000]
             file_record.status = "failed"
             file_record.error_message = message
             db.commit()
             raise RuntimeError(message) from exc
+        logger.info(
+            "Indexed %s in %.2fs parse=%.2fs chunk=%.2fs db=%.2fs meili=%.2fs vector=%.2fs chunks=%s",
+            scanned.path,
+            perf_counter() - file_started_at,
+            timings.get("parse", 0),
+            timings.get("chunk", 0),
+            timings.get("db", 0),
+            timings.get("meili", 0),
+            timings.get("vector", 0),
+            len(chunks),
+        )
 
     def _upsert_existing_vectors(
         self,
@@ -278,12 +314,13 @@ class Indexer:
         file_record: FileRecord,
         chunks: list[FileChunk],
         runtime_settings: RuntimeSettings,
+        ensure_collection: bool = True,
     ) -> None:
         if not chunks:
             return
         texts = [chunk.text for chunk in chunks]
         vectors = asyncio.run(LocalEmbeddingClient(runtime_settings).embed(texts))
-        qdrant.upsert_chunks(file_record, chunks, vectors)
+        qdrant.upsert_chunks(file_record, chunks, vectors, ensure_collection=ensure_collection)
 
     def _embedding_vector_size(self, runtime_settings: RuntimeSettings) -> int:
         vector = asyncio.run(LocalEmbeddingClient(runtime_settings).embed(["dimension check"]))[0]

@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     docling_do_ocr: bool = True
     docling_do_table_structure: bool = False
     docling_artifacts_path: Path | None = None
+    docling_accelerator_device: str = "auto"
+    docling_accelerator_num_threads: int = 0
+    docling_ocr_batch_size: int = 4
+    docling_layout_batch_size: int = 64
+    docling_table_batch_size: int = 4
 
     tool_base_path: str = "/tools"
 
