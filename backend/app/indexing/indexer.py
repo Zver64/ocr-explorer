@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.db.models import FileChunk, FileRecord, IndexingJob
 from app.db.session import SessionLocal, reset_engine_after_fork
 from app.indexing.chunking import chunk_text
+from app.indexing.events import publish_index_event
 from app.indexing.file_scanner import ScannedFile, file_hash, scan_files
 from app.parsers.dispatcher import parse_document
 from app.rag.embeddings import LocalEmbeddingClient
@@ -40,6 +41,7 @@ class Indexer:
                 db.commit()
                 db.refresh(job)
                 self._job_id = job.id
+                publish_index_event(db)
             finally:
                 db.close()
             self._process = Process(target=self._run, args=(self._job_id, root), daemon=True)
@@ -84,6 +86,7 @@ class Indexer:
                 job.finished_at = datetime.now(timezone.utc)
                 job.error_message = "Indexing was interrupted because the backend restarted."
             db.commit()
+            publish_index_event(db)
         finally:
             db.close()
 
@@ -153,6 +156,7 @@ class Indexer:
         else:
             job.error_message = job.error_message or "Indexing worker stopped."
         db.commit()
+        publish_index_event(db)
 
     def _process_file(
         self,
@@ -205,6 +209,7 @@ class Indexer:
         file_record.deleted_at = None
         db.add(file_record)
         db.commit()
+        publish_index_event(db)
         db.refresh(file_record)
 
         if existing:
@@ -358,6 +363,7 @@ class Indexer:
         for key, value in values.items():
             setattr(job, key, value)
         db.commit()
+        publish_index_event(db)
 
     def _increment_job(self, db: Session, job_id: UUID, processed: int = 0, failed: int = 0) -> None:
         job = db.get(IndexingJob, job_id)
@@ -366,6 +372,7 @@ class Indexer:
         job.processed_files += processed
         job.failed_files += failed
         db.commit()
+        publish_index_event(db)
 
 
 indexer = Indexer()

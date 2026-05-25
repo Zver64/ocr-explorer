@@ -3,6 +3,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -11,6 +12,7 @@ from app.db.models import FileChunk, FileRecord
 from app.db.session import SessionLocal, get_db
 from app.files.sync import replace_synced_directory, safe_directory_name
 from app.indexing.indexer import indexer
+from app.indexing.events import index_event_stream
 from app.indexing.reset import index_settings_changed, reset_indexes
 from app.schemas.api import (
     AppSettings,
@@ -112,6 +114,11 @@ def reset_index(db: Session = Depends(get_db)) -> dict:
         raise HTTPException(status_code=409, detail="Stop indexing before resetting the index.")
     reset_indexes(db)
     return {"status": "reset"}
+
+
+@router.get("/index/events")
+async def index_events(request: Request) -> StreamingResponse:
+    return StreamingResponse(index_event_stream(request), media_type="text/event-stream")
 
 
 @router.post("/sync/directory")

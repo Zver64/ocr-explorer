@@ -1,6 +1,8 @@
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL ?? `${window.location.protocol}//${window.location.hostname}:8000`;
 
+export const indexEventsUrl = `${API_BASE_URL}/index/events`;
+
 export type AppSettings = {
   knowledge_base_path: string;
   embedding_base_url: string;
@@ -45,6 +47,14 @@ export type SyncedDirectoryFile = {
   relativePath: string;
 };
 
+export type SyncDirectoryResponse = {
+  path: string;
+  saved_files: number;
+  skipped_files: number;
+  job_id: string;
+  status: string;
+};
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const isFormData = init?.body instanceof FormData;
   const response = await fetch(`${API_BASE_URL}${path}`, {
@@ -77,7 +87,7 @@ export const api = {
       body.append("files", file);
       body.append("relative_paths", relativePath);
     }
-    return request<{ path: string; saved_files: number; skipped_files: number }>("/sync/directory", {
+    return request<SyncDirectoryResponse>("/sync/directory", {
       method: "POST",
       body,
       headers: {},
@@ -90,11 +100,6 @@ export const api = {
   },
   stopIndex: () => request<{ status: string }>("/index/stop", { method: "POST" }),
   resetIndex: () => request<{ status: string }>("/index/reset", { method: "POST" }),
-  indexStatus: () => request<IndexStatus>("/index/status"),
-  indexFiles: (status?: string) =>
-    request<Array<{ id: string; file_name: string; path: string; status: string; error_message?: string }>>(
-      `/index/files${status ? `?status=${encodeURIComponent(status)}` : ""}`,
-    ),
   search: (query: string, mode: SearchMode = "exact", fileType = "", folder = "") => {
     const params = new URLSearchParams({ q: query, mode, limit: "20" });
     if (fileType) params.set("type", fileType);

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import SearchPage from "./pages/SearchPage";
 import SettingsPage from "./pages/SettingsPage";
 import StatusPage from "./pages/StatusPage";
-import { startIndexingStatusPolling } from "./state/indexingStore";
+import { connectIndexingEvents } from "./state/indexingStore";
 
 type Page = "settings" | "search" | "status";
 type NavItem = { id: Page; label: string; icon: LucideIcon };
@@ -35,7 +35,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    startIndexingStatusPolling();
+    return connectIndexingEvents();
   }, []);
 
   const navigate = (nextPage: Page) => {

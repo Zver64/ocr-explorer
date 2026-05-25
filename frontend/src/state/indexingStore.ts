@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import { api, type IndexStatus, type SyncedDirectoryFile } from "../api/client";
+import { api, indexEventsUrl, type IndexStatus, type SyncedDirectoryFile } from "../api/client";
 
 export type FileRow = {
   id: string;
@@ -20,13 +20,12 @@ type IndexingState = {
   noticeType: NoticeType;
   pendingAction: PendingIndexAction;
   lastRefreshedAt: Date | null;
-  refresh: (showErrors?: boolean) => Promise<void>;
   syncDirectory: () => Promise<void>;
   stop: () => Promise<void>;
   reset: () => Promise<void>;
 };
 
-let pollingStarted = false;
+let eventSource: EventSource | null = null;
 let syncAbortController: AbortController | null = null;
 
 export const useIndexingStore = create<IndexingState>((set, get) => ({
@@ -36,41 +35,6 @@ export const useIndexingStore = create<IndexingState>((set, get) => ({
   noticeType: "info",
   pendingAction: null,
   lastRefreshedAt: null,
-
-  refresh: async (showErrors = true) => {
-    try {
-      const [nextStatus, failures] = await Promise.all([api.indexStatus(), api.indexFiles("failed")]);
-      const currentPendingAction = get().pendingAction;
-
-      set({
-        status: nextStatus,
-        failedFiles: failures,
-        lastRefreshedAt: new Date(),
-      });
-
-      if (nextStatus.status !== "running" && currentPendingAction === "stop") {
-        set({
-          notice: "Индексация остановлена. Остановка применяется между файлами, текущий файл может завершиться первым.",
-          noticeType: "info",
-          pendingAction: null,
-        });
-      }
-      if (nextStatus.status === "stopping") {
-        set({
-          notice: "Останавливаю индексацию... Текущий файл может завершиться до остановки.",
-          noticeType: "info",
-          pendingAction: null,
-        });
-      }
-    } catch (error) {
-      if (showErrors) {
-        set({
-          notice: error instanceof Error ? error.message : "Не удалось загрузить статус индексации",
-          noticeType: "error",
-        });
-      }
-    }
-  },
 
   syncDirectory: async () => {
     if (!window.showDirectoryPicker) {
@@ -87,7 +51,7 @@ export const useIndexingStore = create<IndexingState>((set, get) => ({
       syncAbortController = abortController;
       set({
         pendingAction: "sync",
-        notice: `Синхронизирую директорию "${directory.name}"...`,
+        notice: `Подготавливаю файлы из директории "${directory.name}"...`,
         noticeType: "info",
       });
 
@@ -100,12 +64,21 @@ export const useIndexingStore = create<IndexingState>((set, get) => ({
         return;
       }
 
-      const result = await api.syncDirectory(directory.name, files, abortController.signal);
       set({
-        notice: `Директория синхронизирована: ${result.saved_files} файлов сохранено, ${result.skipped_files} неподдерживаемых файлов пропущено. Индексация запущена.`,
+        notice: `Загружаю ${files.length} файлов в backend...`,
         noticeType: "info",
       });
-      await get().refresh();
+      const result = await api.syncDirectory(directory.name, files, abortController.signal);
+      set({
+        status: {
+          status: result.status,
+          total_files: 0,
+          processed_files: 0,
+          failed_files: 0,
+        },
+        notice: `Файлы загружены: ${result.saved_files} сохранено, ${result.skipped_files} неподдерживаемых пропущено. Индексация запущена.`,
+        noticeType: "info",
+      });
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         if (get().pendingAction === "sync") {
@@ -144,7 +117,6 @@ export const useIndexingStore = create<IndexingState>((set, get) => ({
     });
     try {
       await api.stopIndex();
-      await get().refresh();
     } catch (error) {
       set({
         notice: error instanceof Error ? error.message : "Не удалось остановить индексацию",
@@ -166,7 +138,6 @@ export const useIndexingStore = create<IndexingState>((set, get) => ({
         notice: "Индекс сброшен. Для новой индексации синхронизируйте директорию заново.",
         noticeType: "info",
       });
-      await get().refresh();
     } catch (error) {
       set({
         notice: error instanceof Error ? error.message : "Не удалось сбросить индекс",
@@ -178,11 +149,43 @@ export const useIndexingStore = create<IndexingState>((set, get) => ({
   },
 }));
 
-export function startIndexingStatusPolling() {
-  if (pollingStarted) return;
-  pollingStarted = true;
-  void useIndexingStore.getState().refresh(false);
-  window.setInterval(() => void useIndexingStore.getState().refresh(false), 3000);
+export function connectIndexingEvents() {
+  if (eventSource) return () => undefined;
+  eventSource = new EventSource(indexEventsUrl);
+  eventSource.onmessage = (event) => {
+    const payload = JSON.parse(event.data) as { status: IndexStatus; failed_files: FileRow[] };
+    const state = useIndexingStore.getState();
+    useIndexingStore.setState({
+      status: payload.status,
+      failedFiles: payload.failed_files,
+      lastRefreshedAt: new Date(),
+    });
+
+    if (payload.status.status !== "running" && state.pendingAction === "stop") {
+      useIndexingStore.setState({
+        notice: "Индексация остановлена. Остановка применяется между файлами, текущий файл может завершиться первым.",
+        noticeType: "info",
+        pendingAction: null,
+      });
+    }
+    if (payload.status.status === "stopping") {
+      useIndexingStore.setState({
+        notice: "Останавливаю индексацию... Текущий файл может завершиться до остановки.",
+        noticeType: "info",
+        pendingAction: null,
+      });
+    }
+  };
+  eventSource.onerror = () => {
+    useIndexingStore.setState({
+      notice: "Соединение со статусом индексации потеряно. Backend переподключит поток автоматически.",
+      noticeType: "error",
+    });
+  };
+  return () => {
+    eventSource?.close();
+    eventSource = null;
+  };
 }
 
 async function collectDirectoryFiles(
